@@ -220,7 +220,7 @@ export interface DeckRecommendation {
   upgradeRoadmap: DeckUpgradeRoi[];
   flaws: StructuralFlaw[];
   guide: TacticalPlayGuide;
-  source: 'optimizer' | 'csv_fit';
+  source: 'optimizer' | 'csv_fit' | 'custom';
   hasPlayerCollection: boolean;
 }
 
@@ -257,6 +257,29 @@ export interface AiDeckAnalysis {
   matchups: DeckMatchupEntry[];
   upgradePriorities: AiUpgradePriority[];
   elixirDisciplineTipEs: string;
+}
+
+export interface DeckTacticalAnalysis {
+  source: 'gemini' | 'deterministic';
+  model?: string;
+  fallbackNotice?: string;
+  generatedAt?: string;
+  fortalezas: string[];
+  debilidades: string[];
+  planFases: {
+    apertura1x: string;
+    defensaContraataque: string;
+    presion2x: string;
+  };
+  matchups: {
+    favorables: string[];
+    desfavorables: string[];
+  };
+  prioridadMejoras: Array<{
+    carta: string;
+    motivo: string;
+    roi: number;
+  }>;
 }
 
 export interface MergeTacticsUnit {

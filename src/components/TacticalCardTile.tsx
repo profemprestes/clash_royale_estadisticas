@@ -137,8 +137,8 @@ export const TacticalCardTile: React.FC<TacticalCardTileProps> = ({
         </div>
       </div>
 
-      {/* Evolution & ROI indicators */}
-      {(evolutionLevel > 0 || (typeof upgradeRoiScore === 'number' && upgradeRoiScore >= 65)) && (
+      {/* Evolution & ROI indicators (visible for all upgradeable cards) */}
+      {(evolutionLevel > 0 || (typeof upgradeRoiScore === 'number' && upgradeRoiScore > 0)) && (
         <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
           {evolutionLevel > 0 && (
             <span className="inline-flex items-center gap-1 font-semibold text-cyan-200">
@@ -146,10 +146,22 @@ export const TacticalCardTile: React.FC<TacticalCardTileProps> = ({
               <span>Evo{evolutionLevel > 1 ? ` Nv.${evolutionLevel}` : ''}</span>
             </span>
           )}
-          {typeof upgradeRoiScore === 'number' && upgradeRoiScore >= 65 && (
+          {typeof upgradeRoiScore === 'number' && upgradeRoiScore > 0 && (
             <span
-              className="inline-flex items-center gap-1 font-mono font-semibold text-amber-300 tabular-nums"
-              title="Alta prioridad de mejora según retorno competitivo"
+              className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
+                upgradeRoiScore >= 72
+                  ? 'border-amber-400/50 bg-amber-950/50 text-amber-300'
+                  : upgradeRoiScore >= 46
+                    ? 'border-cyan-400/45 bg-cyan-950/45 text-cyan-300'
+                    : 'border-slate-500/45 bg-slate-900/60 text-slate-300'
+              }`}
+              title={
+                upgradeRoiScore >= 72
+                  ? 'Prioridad Alta de mejora según retorno competitivo'
+                  : upgradeRoiScore >= 46
+                    ? 'Prioridad Media de mejora según retorno competitivo'
+                    : 'Prioridad Baja de mejora'
+              }
             >
               <TrendingUp className="h-3 w-3 shrink-0" />
               <span>ROI {upgradeRoiScore}</span>

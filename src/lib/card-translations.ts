@@ -179,6 +179,10 @@ for (const item of RAW_CARD_LIST) {
   SPANISH_ALIAS_TO_KEY[key] = key;
 }
 
+export const PLAYABLE_CARD_CATALOG: CardDictionaryEntry[] = Object.values(CARD_DICTIONARY_BY_KEY)
+  .filter((entry) => entry.category !== 'Tropa de Torre')
+  .sort((a, b) => a.es.localeCompare(b.es, 'es'));
+
 // Alias adicionales comunes en CSVs y datasets de comunidad
 const EXTRA_ALIASES: Record<string, string> = {
   log: 'thelog',

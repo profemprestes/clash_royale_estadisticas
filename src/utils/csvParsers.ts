@@ -1,6 +1,6 @@
 // ./src/utils/csvParsers.ts
 import Papa from 'papaparse';
-import { getCardMeta, translateGameMode, translateTrait } from '../lib/card-translations';
+import { getCardMeta, normalizeCardKey, translateGameMode, translateTrait } from '../lib/card-translations';
 import type {
   BattleRecord,
   CardSynergyPair,
@@ -73,10 +73,10 @@ export function parseNumber(raw: string, fallback = 0): number {
     const lastDot = s.lastIndexOf('.');
     const lastComma = s.lastIndexOf(',');
     if (lastComma > lastDot) {
-      // Formato europeo: 1.234,56
+      // Formato europeo: 1.250,5
       s = s.replace(/\./g, '').replace(',', '.');
     } else {
-      // Formato anglosajón: 1,234.56
+      // Formato anglosajón: 1,250.5
       s = s.replace(/,/g, '');
     }
   } else if (hasComma) {
@@ -86,12 +86,12 @@ export function parseNumber(raw: string, fallback = 0): number {
       s = s.replace(/,/g, '');
     } else {
       const [intPart, fracPart] = commaParts;
-      // Si hay exactamente 3 dígitos tras la coma y parte entera >= 1 dígito (ej. "1,250" o "12,000"), es millar
       const absInt = intPart.replace(/^-/, '');
-      if (fracPart.length === 3 && absInt.length >= 1 && absInt !== '0') {
+      // Agrupación anglosajona de millar (1..3 dígitos antes de la coma y exactamente 3 después, ej. "1,250" o "12,500")
+      if (fracPart.length === 3 && absInt.length >= 1 && absInt.length <= 3 && absInt !== '0') {
         s = `${intPart}${fracPart}`;
       } else {
-        // Decimal europeo (ej. "54,2" o "0,542")
+        // Decimal europeo (ej. "54,2", "0,542", "1234,567")
         s = `${intPart}.${fracPart}`;
       }
     }
@@ -158,7 +158,7 @@ export function extractTagFromFilename(fileName: string): string | undefined {
  * Autodetección precisa por nombre de archivo y encabezados, evitando falsos positivos
  * entre `meta_cards_analysis.csv` (carta única) y `meta_top_decks.csv` (mazo de 8 cartas).
  */
-function detectCsvKind(fileName: string, headers: string[]): CsvFileKind | null {
+export function detectCsvKind(fileName: string, headers: string[]): CsvFileKind | null {
   const lower = fileName.toLowerCase();
   const hSet = new Set(headers.map(normKey));
 
@@ -167,7 +167,7 @@ function detectCsvKind(fileName: string, headers: string[]): CsvFileKind | null 
   if (lower.includes('hard_counter')) return 'player_hard_counters';
   if (lower.includes('deck_fit')) return 'player_meta_deck_fit';
   if (lower.includes('battlelog')) return 'player_battlelog';
-  if (lower.includes('meta_cards')) return 'meta_cards_analysis';
+  if (lower.includes('meta_cards') || lower.includes('cards_analysis')) return 'meta_cards_analysis';
   if (lower.includes('meta_top_decks') || lower.includes('top_decks')) return 'meta_top_decks';
 
   // 2. Coincidencias por firma de columnas
@@ -195,7 +195,7 @@ function detectCsvKind(fileName: string, headers: string[]): CsvFileKind | null 
     return 'player_battlelog';
   }
 
-  // Distinguir claramente mazo completo (múltiples cartas) vs análisis por carta individual
+  // Distinguir claramente mazo completo (lista de 8 cartas) vs análisis por carta individual
   const hasDeckListCol =
     hSet.has('deck') ||
     hSet.has('cards') ||
@@ -211,12 +211,17 @@ function detectCsvKind(fileName: string, headers: string[]): CsvFileKind | null 
 
   const hasMetaMetrics =
     hSet.has('usage_rate') ||
+    hSet.has('usage_pct') ||
     hSet.has('uso_pct') ||
     hSet.has('use_rate') ||
     hSet.has('win_rate') ||
     hSet.has('winrate') ||
     hSet.has('winrate_pct');
 
+  // Priorizar análisis por carta cuando hay columna de carta individual sin lista de mazo
+  if (hasSingleCardCol && hasMetaMetrics && !hasDeckListCol) {
+    return 'meta_cards_analysis';
+  }
   if (hasDeckListCol) {
     return 'meta_top_decks';
   }
@@ -288,6 +293,10 @@ export async function parseRoyaleCsvFile(file: File): Promise<ParsedCsvPayload> 
   }
 
   const text = await file.text();
+  return parseRoyaleCsvText(text, file.name);
+}
+
+export function parseRoyaleCsvText(text: string, fileName: string): ParsedCsvPayload {
   const parsed = Papa.parse<Record<string, unknown>>(text, {
     header: true,
     skipEmptyLines: true,
@@ -297,17 +306,17 @@ export async function parseRoyaleCsvFile(file: File): Promise<ParsedCsvPayload> 
   const rows = parsed.data.map(normalizeRow).filter((r) => Object.values(r).some((v) => v !== ''));
 
   if (rows.length === 0) {
-    throw new Error(`El archivo "${file.name}" no contiene filas válidas.`);
+    throw new Error(`El archivo "${fileName}" no contiene filas válidas.`);
   }
 
-  const kind = detectCsvKind(file.name, headers);
+  const kind = detectCsvKind(fileName, headers);
   if (!kind) {
     throw new Error(
-      `No se reconoció el esquema de "${file.name}". Usa archivos como meta_cards_analysis.csv, meta_top_decks.csv, player_*_battlelog.csv, player_*_hard_counters.csv, player_*_meta_deck_fit.csv o merge_tactics_strategy_summary.csv.`
+      `No se reconoció el esquema de "${fileName}". Usa archivos como meta_cards_analysis.csv, meta_top_decks.csv, player_*_battlelog.csv, player_*_hard_counters.csv, player_*_meta_deck_fit.csv o merge_tactics_strategy_summary.csv.`
     );
   }
 
-  const detectedAccountTag = extractTagFromFilename(file.name);
+  const detectedAccountTag = extractTagFromFilename(fileName);
 
   if (kind === 'meta_cards_analysis') {
     const metaCards: MetaCardStat[] = rows
@@ -342,7 +351,7 @@ export async function parseRoyaleCsvFile(file: File): Promise<ParsedCsvPayload> 
 
     return {
       kind,
-      fileName: file.name,
+      fileName,
       rowCount: metaCards.length,
       metaCards,
     };
@@ -356,12 +365,17 @@ export async function parseRoyaleCsvFile(file: File): Promise<ParsedCsvPayload> 
           ['cards', 'deck', 'cartas', 'mazo', 'deck_cards', 'card_list'],
           ['card', 'carta', 'c']
         );
-        // Validación estricta de 8 cartas únicas por mazo competitivo
+        // Validación estricta: exactamente 8 cartas válidas y únicas
+        const validTokens = rawCards.filter((c) => normalizeCardKey(c).length > 0);
+        if (rawCards.length !== 8 || validTokens.length !== 8) return null;
+
         const uniqueMetas = Array.from(
-          new Map(rawCards.map((c) => {
-            const m = getCardMeta(c);
-            return [m.key, m] as const;
-          })).values()
+          new Map(
+            validTokens.map((c) => {
+              const m = getCardMeta(c);
+              return [m.key, m] as const;
+            })
+          ).values()
         );
         if (uniqueMetas.length !== 8) return null;
 
@@ -407,12 +421,12 @@ export async function parseRoyaleCsvFile(file: File): Promise<ParsedCsvPayload> 
       .sort((a, b) => b.winRate - a.winRate);
 
     if (metaDecks.length === 0) {
-      throw new Error(`"${file.name}" no contiene mazos válidos con exactamente 8 cartas únicas.`);
+      throw new Error(`"${fileName}" no contiene mazos válidos con exactamente 8 cartas únicas.`);
     }
 
     return {
       kind,
-      fileName: file.name,
+      fileName,
       rowCount: metaDecks.length,
       metaDecks,
       metaSynergies: deriveSynergiesFromDecks(metaDecks),
@@ -467,7 +481,7 @@ export async function parseRoyaleCsvFile(file: File): Promise<ParsedCsvPayload> 
 
     return {
       kind,
-      fileName: file.name,
+      fileName,
       rowCount: battlelog.length,
       detectedAccountTag,
       battlelog,
@@ -521,7 +535,7 @@ export async function parseRoyaleCsvFile(file: File): Promise<ParsedCsvPayload> 
 
     return {
       kind,
-      fileName: file.name,
+      fileName,
       rowCount: hardCounters.length,
       detectedAccountTag,
       hardCounters,
@@ -536,11 +550,16 @@ export async function parseRoyaleCsvFile(file: File): Promise<ParsedCsvPayload> 
           ['cards', 'deck', 'cartas', 'mazo', 'deck_cards'],
           ['card', 'carta', 'c']
         );
+        const validTokens = rawCards.filter((c) => normalizeCardKey(c).length > 0);
+        if (rawCards.length !== 8 || validTokens.length !== 8) return null;
+
         const metas = Array.from(
-          new Map(rawCards.map((c) => {
-            const m = getCardMeta(c);
-            return [m.key, m] as const;
-          })).values()
+          new Map(
+            validTokens.map((c) => {
+              const m = getCardMeta(c);
+              return [m.key, m] as const;
+            })
+          ).values()
         );
         // Validación estricta de 8 cartas únicas
         if (metas.length !== 8) return null;
@@ -584,12 +603,12 @@ export async function parseRoyaleCsvFile(file: File): Promise<ParsedCsvPayload> 
       .filter((row): row is CsvDeckFitRow => row !== null);
 
     if (metaDeckFit.length === 0) {
-      throw new Error(`"${file.name}" no contiene mazos válidos con exactamente 8 cartas únicas.`);
+      throw new Error(`"${fileName}" no contiene mazos válidos con exactamente 8 cartas únicas.`);
     }
 
     return {
       kind,
-      fileName: file.name,
+      fileName,
       rowCount: metaDeckFit.length,
       detectedAccountTag,
       metaDeckFit,
@@ -630,7 +649,7 @@ export async function parseRoyaleCsvFile(file: File): Promise<ParsedCsvPayload> 
 
   return {
     kind: 'merge_tactics_strategy_summary',
-    fileName: file.name,
+    fileName,
     rowCount: mergeTactics.length,
     mergeTactics,
   };

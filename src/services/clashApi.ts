@@ -4,6 +4,7 @@ import type {
   ApiErrorInfo,
   BattleRecord,
   DeckRecommendationCard,
+  DeckTacticalAnalysis,
   HardCounterEntry,
   MetaDataset,
   PlayerCard,
@@ -123,6 +124,33 @@ export async function fetchMetaFromApi(locationId = 'global'): Promise<MetaDatas
       code: 'NETWORK_ERROR',
       message: 'Error de red al consultar el Meta Global/Regional.',
       hint: 'Puedes cargar meta_cards_analysis.csv y meta_top_decks.csv en modo offline.',
+    });
+  }
+}
+
+export async function analyzeDeckWithAi(
+  payload: AnalyzeDeckRequestPayload
+): Promise<DeckTacticalAnalysis> {
+  try {
+    const res = await fetch('/api/ai/analyze-deck', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw await parseErrorResponse(res);
+    }
+    return (await res.json()) as DeckTacticalAnalysis;
+  } catch (err) {
+    if (err instanceof ClashApiError) throw err;
+    throw new ClashApiError({
+      status: 0,
+      code: 'NETWORK_ERROR',
+      message: 'No se pudo completar el análisis táctico con el servidor.',
+      hint: 'Verifica que el servidor esté en ejecución y vuelve a intentarlo.',
     });
   }
 }

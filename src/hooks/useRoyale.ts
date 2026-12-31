@@ -1,7 +1,7 @@
 // ./src/hooks/useRoyale.ts
 import { useContext, useEffect, useMemo, useState } from 'react';
 import { RoyaleContext } from '../context/RoyaleContext';
-import { buildOptimalDecks, computeHardCountersFromBattles } from '../lib/deck-optimizer';
+import { buildOptimalDecks, computeHardCountersFromBattles, evaluateCustomDeck } from '../lib/deck-optimizer';
 
 export function useIsMobile(breakpoint = 640): boolean {
   const [isMobile, setIsMobile] = useState<boolean>(() =>
@@ -115,6 +115,17 @@ export function useRoyale() {
     });
   }, [activeAccount, ctx.meta.decks, ctx.meta.cards, ctx.meta.synergies, ctx.optimizerStrategy]);
 
+  const customDeckEvaluation = useMemo(() => {
+    if (!activeAccount || ctx.customDeckKeys.length !== 8) return null;
+    return evaluateCustomDeck({
+      cardKeys: ctx.customDeckKeys,
+      playerCards: activeAccount.cards,
+      metaCards: ctx.meta.cards,
+      metaSynergies: ctx.meta.synergies,
+      strategy: ctx.optimizerStrategy,
+    });
+  }, [activeAccount, ctx.customDeckKeys, ctx.meta.cards, ctx.meta.synergies, ctx.optimizerStrategy]);
+
   return {
     ...ctx,
     activeAccount,
@@ -122,5 +133,6 @@ export function useRoyale() {
     recentBattleStats,
     historicalWinRate,
     recommendedDecks,
+    customDeckEvaluation,
   };
 }

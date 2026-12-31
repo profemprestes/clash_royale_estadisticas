@@ -60,6 +60,8 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
     setDataHubOpen,
     importedFiles,
     meta,
+    isDemoMode,
+    clearAllData,
     toasts,
     dismissToast,
   } = useRoyale();
@@ -68,6 +70,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
   const currentNavMeta = NAV_ITEMS.find((n) => n.id === activeNav) || NAV_ITEMS[0];
 
   const dataOriginSummary = (() => {
+    if (isDemoMode) return 'Modo Demostración';
     const hasApi = activeAccount?.profile?.source === 'api' || meta.source === 'api';
     const hasCsv = importedFiles.length > 0;
     if (hasApi && hasCsv) return 'Modo Híbrido (API + CSV)';
@@ -250,6 +253,21 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
 
         {/* Main Viewport */}
         <main className="flex-1 w-full max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+          {isDemoMode && (
+            <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-400/50 bg-[#241A09]/85 px-4 py-2.5 text-xs text-amber-100">
+              <span>
+                <strong className="text-amber-300">Modo Demostración activo:</strong> estás explorando un dataset de
+                ejemplo en español. Conecta tu API o importa un CSV para reemplazarlo por tus datos reales.
+              </span>
+              <button
+                type="button"
+                onClick={clearAllData}
+                className="btn-royal-slate rounded-md px-3 py-1 text-xs whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Salir y limpiar demo
+              </button>
+            </div>
+          )}
           {children}
         </main>
       </div>

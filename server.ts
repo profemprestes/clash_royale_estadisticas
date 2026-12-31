@@ -18,6 +18,7 @@ import {
   computeHardCountersFromBattles,
   detectStructuralFlaws,
   evaluateDeckComposition,
+  generateDeterministicDeckTacticalAnalysis,
   generateTacticalGuide,
 } from './src/lib/deck-optimizer.ts';
 import type {
@@ -26,6 +27,7 @@ import type {
   CardSynergyPair,
   DeckMatchupEntry,
   DeckRecommendationCard,
+  DeckTacticalAnalysis,
   MetaCardStat,
   MetaDeck,
   PlayerCard,
@@ -149,6 +151,277 @@ const DECK_ANALYSIS_JSON_SCHEMA = {
     'elixirDisciplineTipEs',
   ],
 };
+
+const DECK_TACTICAL_ANALYSIS_SCHEMA = {
+  type: 'object',
+  properties: {
+    fortalezas: {
+      type: 'array',
+      items: { type: 'string' },
+      description: '3 a 4 fortalezas tácticas concretas basadas en las 8 cartas del mazo.',
+    },
+    debilidades: {
+      type: 'array',
+      items: { type: 'string' },
+      description: '2 a 4 debilidades estructurales, huecos defensivos o riesgos por nivel.',
+    },
+    planFases: {
+      type: 'object',
+      properties: {
+        apertura1x: { type: 'string', description: 'Plan en 1x Elixir (control de elixir y lectura de ciclos).' },
+        defensaContraataque: { type: 'string', description: 'Respuestas defensivas y conversión a contraataque.' },
+        presion2x: { type: 'string', description: 'Plan de presión en 2x Elixir y cierre en Muerte Súbita.' },
+      },
+      required: ['apertura1x', 'defensaContraataque', 'presion2x'],
+    },
+    matchups: {
+      type: 'object',
+      properties: {
+        favorables: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '2 a 3 arquetipos rivales favorables con explicación breve en español.',
+        },
+        desfavorables: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '2 a 3 arquetipos rivales desfavorables y cómo mitigarlos en español.',
+        },
+      },
+      required: ['favorables', 'desfavorables'],
+    },
+    prioridadMejoras: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          carta: { type: 'string', description: 'Nombre oficial de la carta en español.' },
+          motivo: { type: 'string', description: 'Razón competitiva de priorización.' },
+          roi: { type: 'integer', description: 'Puntaje de retorno de mejora entre 1 y 100.' },
+        },
+        required: ['carta', 'motivo', 'roi'],
+      },
+      description: 'Top 3 a 4 cartas a subir primero ordenadas por ROI.',
+    },
+  },
+  required: ['fortalezas', 'debilidades', 'planFases', 'matchups', 'prioridadMejoras'],
+};
+
+export interface TacticalAnalysisRequestInput {
+  deckNameEs: string;
+  cards: DeckRecommendationCard[];
+  metaWinRate?: number;
+  playerTrophies?: number;
+  hardCounters?: string[];
+}
+
+export interface TacticalAnalysisDeps {
+  apiKey?: string;
+  timeoutMs?: number;
+  invokeGemini?: (prompt: string) => Promise<string | undefined>;
+}
+
+function sanitizeIncomingDeckCards(rawCards: unknown[]): DeckRecommendationCard[] {
+  return rawCards.slice(0, 8).map((rawCard) => {
+    const c = rawCard as Partial<DeckRecommendationCard>;
+    const meta = getCardMeta(String(c.nameEs || c.key || 'Caballero'));
+    const playerLevel =
+      typeof c.playerLevel === 'number' && Number.isFinite(c.playerLevel)
+        ? Math.max(0, Math.min(15, Math.round(c.playerLevel)))
+        : null;
+    const maxLevel =
+      typeof c.maxLevel === 'number' && Number.isFinite(c.maxLevel)
+        ? Math.max(14, Math.min(15, Math.round(c.maxLevel)))
+        : 15;
+    const ownershipStatus =
+      c.ownershipStatus === 'verificado' ||
+      c.ownershipStatus === 'no_desbloqueada' ||
+      c.ownershipStatus === 'sin_coleccion'
+        ? c.ownershipStatus
+        : playerLevel !== null && playerLevel > 0
+          ? 'verificado'
+          : 'sin_coleccion';
+
+    return {
+      key: meta.key,
+      nameEs: meta.nameEs,
+      elixir: typeof c.elixir === 'number' && c.elixir > 0 ? c.elixir : meta.elixir,
+      rarity: meta.rarity,
+      category: meta.category,
+      playerLevel,
+      maxLevel,
+      levelGap: playerLevel !== null && ownershipStatus === 'verificado' ? Math.max(0, maxLevel - playerLevel) : null,
+      owned: ownershipStatus === 'verificado',
+      ownershipStatus,
+      evolutionLevel:
+        typeof c.evolutionLevel === 'number' && c.evolutionLevel > 0 ? Math.min(3, Math.round(c.evolutionLevel)) : 0,
+      roles: meta.roles,
+    };
+  });
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('TIMEOUT')), timeoutMs);
+    promise
+      .then((value) => {
+        clearTimeout(timer);
+        resolve(value);
+      })
+      .catch((err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+  });
+}
+
+/**
+ * Orquestador resiliente para `POST /api/ai/analyze-deck`.
+ * Si falta GEMINI_API_KEY o la llamada falla (429/503/timeout/JSON inválido),
+ * degrada con elegancia al generador determinista (`source: 'deterministic'`) sin exponer secretos.
+ */
+export async function runTacticalDeckAnalysis(
+  input: TacticalAnalysisRequestInput,
+  deps: TacticalAnalysisDeps = {}
+): Promise<DeckTacticalAnalysis> {
+  const { deckNameEs, cards, metaWinRate, playerTrophies, hardCounters = [] } = input;
+  const resolvedApiKey = deps.apiKey !== undefined ? deps.apiKey.trim() : getGeminiApiKey();
+  const timeoutMs = deps.timeoutMs ?? 30000;
+
+  const hasCustomInvoker = typeof deps.invokeGemini === 'function';
+  if (!hasCustomInvoker && (!resolvedApiKey || resolvedApiKey === 'MY_GEMINI_API_KEY')) {
+    return generateDeterministicDeckTacticalAnalysis({
+      deckNameEs,
+      cards,
+      metaWinRate,
+      fallbackNotice:
+        'Análisis determinista activo: el motor de respaldo generó la guía porque el servicio de IA no está configurado.',
+    });
+  }
+
+  const breakdown = evaluateDeckComposition(cards);
+  const roadmap = computeDeckUpgradeRoadmap(cards);
+  const avgElixir = Number((cards.reduce((s, c) => s + c.elixir, 0) / Math.max(1, cards.length)).toFixed(1));
+
+  const promptPayload = {
+    mazo: deckNameEs,
+    costeMedioElixir: avgElixir,
+    ciclo4Cartas: breakdown.fourCardCycleCost,
+    winrateMeta: metaWinRate ?? null,
+    copasJugador: playerTrophies ?? null,
+    sinergiasDetectadas: breakdown.matchedSynergies,
+    hardCountersDelJugador: hardCounters.slice(0, 6),
+    cartas: cards.map((c) => ({
+      nombre: c.nameEs,
+      elixir: c.elixir,
+      rareza: c.rarity,
+      categoria: c.category,
+      nivelJugador: c.playerLevel,
+      nivelMaximo: c.maxLevel,
+      estadoPropiedad: c.ownershipStatus,
+      evolucion: c.evolutionLevel > 0,
+    })),
+    roiReferencia: roadmap.slice(0, 4).map((r) => ({
+      carta: r.cardNameEs,
+      nivelActual: r.currentLevel,
+      maximo: r.maxLevel,
+      roi: r.roiScore,
+    })),
+  };
+
+  const userPrompt = `Analiza este mazo competitivo de Clash Royale en español enfocándote en control de elixir, rotación de 4 cartas, arquetipos y respuestas a win conditions.
+Datos del mazo y perfil:
+${JSON.stringify(promptPayload, null, 2)}
+
+Devuelve estrictamente JSON con: fortalezas, debilidades, planFases (apertura1x, defensaContraataque, presion2x), matchups (favorables, desfavorables) y prioridadMejoras (carta, motivo, roi 1-100).`;
+
+  const callGemini = async (): Promise<string | undefined> => {
+    if (deps.invokeGemini) {
+      return withTimeout(deps.invokeGemini(userPrompt), timeoutMs);
+    }
+    const client =
+      deps.apiKey !== undefined
+        ? new GoogleGenAI({
+            apiKey: resolvedApiKey,
+            httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+          })
+        : getGeminiClient();
+    if (!client) return undefined;
+
+    const interaction = await withTimeout(
+      client.interactions.create({
+        model: GEMINI_TACTICAL_MODEL,
+        input: userPrompt,
+        system_instruction: CLASH_COACH_SYSTEM_INSTRUCTION,
+        store: false,
+        generation_config: {
+          thinking_level: 'low',
+        },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: DECK_TACTICAL_ANALYSIS_SCHEMA,
+        },
+      }),
+      timeoutMs
+    );
+    return interaction.output_text?.trim();
+  };
+
+  try {
+    const rawText = await callGemini();
+    if (!rawText) {
+      throw new Error('EMPTY_RESPONSE');
+    }
+    const parsed = JSON.parse(rawText) as Partial<DeckTacticalAnalysis>;
+    if (
+      !Array.isArray(parsed.fortalezas) ||
+      !Array.isArray(parsed.debilidades) ||
+      !parsed.planFases ||
+      !parsed.matchups ||
+      !Array.isArray(parsed.prioridadMejoras)
+    ) {
+      throw new Error('INVALID_SCHEMA');
+    }
+
+    return {
+      source: 'gemini',
+      model: GEMINI_TACTICAL_MODEL,
+      generatedAt: new Date().toISOString(),
+      fortalezas: parsed.fortalezas.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).slice(0, 5),
+      debilidades: parsed.debilidades.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).slice(0, 5),
+      planFases: {
+        apertura1x: String(parsed.planFases.apertura1x || ''),
+        defensaContraataque: String(parsed.planFases.defensaContraataque || ''),
+        presion2x: String(parsed.planFases.presion2x || ''),
+      },
+      matchups: {
+        favorables: Array.isArray(parsed.matchups.favorables)
+          ? parsed.matchups.favorables.filter((s): s is string => typeof s === 'string').slice(0, 4)
+          : [],
+        desfavorables: Array.isArray(parsed.matchups.desfavorables)
+          ? parsed.matchups.desfavorables.filter((s): s is string => typeof s === 'string').slice(0, 4)
+          : [],
+      },
+      prioridadMejoras: parsed.prioridadMejoras
+        .filter((item) => item && typeof item.carta === 'string' && typeof item.motivo === 'string')
+        .map((item) => ({
+          carta: item.carta,
+          motivo: item.motivo,
+          roi: Math.max(1, Math.min(100, Math.round(Number(item.roi) || 60))),
+        }))
+        .slice(0, 5),
+    };
+  } catch {
+    return generateDeterministicDeckTacticalAnalysis({
+      deckNameEs,
+      cards,
+      metaWinRate,
+      fallbackNotice:
+        'Respaldo determinista activado automáticamente porque el servicio de IA no estuvo disponible temporalmente.',
+    });
+  }
+}
 
 function isBlockedHost(hostname: string): boolean {
   const lower = hostname.toLowerCase();
@@ -526,7 +799,7 @@ function buildDeterministicDeckAnalysis(params: {
   };
 }
 
-async function createServer() {
+export function createApiApp(aiDeps?: TacticalAnalysisDeps) {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '1mb' }));
@@ -1044,6 +1317,71 @@ Entrega un análisis profundo en español que incluya:
     }
   });
 
+  // 5. POST /api/ai/analyze-deck — Contrato unificado DeckTacticalAnalysis con resiliencia HTTP 200
+  app.post('/api/ai/analyze-deck', async (req: Request, res: Response) => {
+    const body = req.body as {
+      deckNameEs?: unknown;
+      cards?: unknown;
+      metaWinRate?: unknown;
+      playerTrophies?: unknown;
+      hardCounters?: unknown;
+    };
+
+    if (!body || !Array.isArray(body.cards) || body.cards.length !== 8) {
+      return res.status(400).json({
+        status: 400,
+        code: 'SERVER_ERROR',
+        message: 'Se requieren exactamente 8 cartas para ejecutar el análisis táctico.',
+        hint: 'Envía un mazo reglamentario de 8 cartas únicas.',
+      });
+    }
+
+    const sanitizedCards = sanitizeIncomingDeckCards(body.cards);
+    const uniqueKeys = new Set(sanitizedCards.map((c) => c.key));
+    if (uniqueKeys.size !== 8) {
+      return res.status(400).json({
+        status: 400,
+        code: 'SERVER_ERROR',
+        message: 'El mazo debe contener exactamente 8 cartas distintas.',
+        hint: 'Elimina cartas duplicadas antes de solicitar el análisis táctico.',
+      });
+    }
+
+    const deckNameEs =
+      typeof body.deckNameEs === 'string' && body.deckNameEs.trim().length > 0
+        ? body.deckNameEs.trim().slice(0, 80)
+        : 'Mazo Competitivo';
+    const metaWinRate =
+      typeof body.metaWinRate === 'number' && Number.isFinite(body.metaWinRate) ? body.metaWinRate : undefined;
+    const playerTrophies =
+      typeof body.playerTrophies === 'number' && Number.isFinite(body.playerTrophies) ? body.playerTrophies : undefined;
+    const hardCounters = Array.isArray(body.hardCounters)
+      ? body.hardCounters
+          .slice(0, 6)
+          .map((hc) => String((hc as { cardNameEs?: string }).cardNameEs || hc || '').trim())
+          .filter(Boolean)
+      : [];
+
+    const analysis = await runTacticalDeckAnalysis(
+      {
+        deckNameEs,
+        cards: sanitizedCards,
+        metaWinRate,
+        playerTrophies,
+        hardCounters,
+      },
+      aiDeps
+    );
+
+    return res.status(200).json(analysis);
+  });
+
+  return app;
+}
+
+async function createServer() {
+  const app = createApiApp();
+
   // Frontend Vite middleware (dev) o archivos estáticos compilados (prod)
   const isProd = process.env.NODE_ENV === 'production';
 
@@ -1073,7 +1411,13 @@ Entrega un análisis profundo en español que incluya:
   });
 }
 
-createServer().catch((err) => {
-  console.error('Error al iniciar el servidor RoyaleStrat:', err);
-  process.exit(1);
-});
+const isMainModule = Boolean(
+  process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename)
+);
+
+if (isMainModule) {
+  createServer().catch((err) => {
+    console.error('Error al iniciar el servidor RoyaleStrat:', err);
+    process.exit(1);
+  });
+}

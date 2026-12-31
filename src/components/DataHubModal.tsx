@@ -8,6 +8,7 @@ import {
   Globe,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   Trash2,
   Upload,
   X,
@@ -41,6 +42,8 @@ export const DataHubModal: React.FC = () => {
     syncMetaFromApi,
     loadingPlayerTag,
     loadingMeta,
+    loadDemoDataset,
+    isDemoMode,
   } = useRoyale();
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -197,10 +200,22 @@ export const DataHubModal: React.FC = () => {
                 type="button"
                 onClick={() => void syncMetaFromApi('global')}
                 disabled={loadingMeta}
-                className="btn-royal-blue inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+                className="btn-royal-blue inline-flex min-h-[38px] items-center gap-2 rounded-lg px-3.5 py-2 text-xs disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${loadingMeta ? 'animate-spin' : ''}`} />
                 <span>Sincronizar Meta Global</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  loadDemoDataset();
+                  setDataHubOpen(false);
+                }}
+                className="btn-royal-slate inline-flex min-h-[38px] items-center gap-2 rounded-lg px-3.5 py-2 text-xs whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                <span>{isDemoMode ? 'Recargar datos demo' : 'Cargar datos de demostración'}</span>
               </button>
             </div>
           </section>

@@ -8,6 +8,7 @@ import type {
   DeckRecommendation,
   DeckRecommendationCard,
   DeckScoreBreakdown,
+  DeckTacticalAnalysis,
   DeckUpgradeRoi,
   HardCounterEntry,
   MetaCardStat,
@@ -466,18 +467,47 @@ export function generateTacticalGuide(cards: DeckRecommendationCard[], avgElixir
 
 /**
  * Calcula puntaje compuesto 0..100 incorporando:
- * nivel de cartas, winrate del Meta, sinergias reales, curva de elixir y cobertura táctica.
+ * nivel de cartas, winrate del Meta, sinergias reales (`CardSynergyPair[]`),
+ * equilibrio de curva de elixir, cobertura ofensiva/defensiva y potencial de ROI de mejora.
  */
-function computeDeckScore(params: {
+export function computeDeckScore(params: {
   strategy: OptimizerStrategy;
   avgLevelGap: number | null;
   maxedCards: number;
   metaWinRate: number;
   avgElixir: number;
-  breakdown: DeckScoreBreakdown;
+  breakdown?: DeckScoreBreakdown;
+  cards?: DeckRecommendationCard[];
+  metaSynergies?: CardSynergyPair[];
+  metaCards?: MetaCardStat[];
+  upgradeRoadmap?: DeckUpgradeRoi[];
   criticalFlaws: number;
 }): number {
-  const { strategy, avgLevelGap, maxedCards, metaWinRate, avgElixir, breakdown, criticalFlaws } = params;
+  const {
+    strategy,
+    avgLevelGap,
+    maxedCards,
+    metaWinRate,
+    avgElixir,
+    cards,
+    metaSynergies = [],
+    metaCards = [],
+    criticalFlaws,
+  } = params;
+
+  const breakdown =
+    params.breakdown ??
+    (cards ? evaluateDeckComposition(cards, metaSynergies) : {
+      synergyScore: 50,
+      elixirCurveScore: 70,
+      coverageScore: 60,
+      fourCardCycleCost: Math.round(avgElixir * 4),
+      matchedSynergies: [],
+    });
+
+  const roadmap =
+    params.upgradeRoadmap ??
+    (cards ? computeDeckUpgradeRoadmap(cards, metaCards) : []);
 
   const hasLevels = avgLevelGap !== null;
   const levelScore = hasLevels
@@ -488,11 +518,18 @@ function computeDeckScore(params: {
   const tacticalQuality =
     breakdown.synergyScore * 0.4 + breakdown.coverageScore * 0.35 + breakdown.elixirCurveScore * 0.25;
 
+  // Eficiencia de mejora (ROI): bonificación sutil cuando el mazo tiene cartas mejorables con alto retorno
+  const avgUpgradeRoi =
+    roadmap.length > 0
+      ? roadmap.slice(0, 3).reduce((acc, item) => acc + item.roiScore, 0) / Math.min(3, roadmap.length)
+      : 0;
+  const roiBonus = hasLevels && roadmap.length > 0 ? Math.min(3.5, (avgUpgradeRoi / 100) * 3.5) : 0;
+
   let weighted = 0;
   switch (strategy) {
     case 'nivel':
       weighted = hasLevels
-        ? levelScore * 0.58 + winrateScore * 0.18 + tacticalQuality * 0.2 + cycleScore * 0.04
+        ? levelScore * 0.56 + winrateScore * 0.18 + tacticalQuality * 0.22 + cycleScore * 0.04 + roiBonus
         : tacticalQuality * 0.45 + winrateScore * 0.45 + cycleScore * 0.1;
       break;
     case 'winrate':
@@ -504,13 +541,142 @@ function computeDeckScore(params: {
     case 'equilibrado':
     default:
       weighted = hasLevels
-        ? levelScore * 0.38 + winrateScore * 0.34 + tacticalQuality * 0.24 + cycleScore * 0.04
+        ? levelScore * 0.37 + winrateScore * 0.33 + tacticalQuality * 0.26 + cycleScore * 0.04 + roiBonus * 0.6
         : winrateScore * 0.52 + tacticalQuality * 0.42 + cycleScore * 0.06;
       break;
   }
 
   const penalty = criticalFlaws * 6.5;
   return Number(Math.max(1, Math.min(99.9, weighted - penalty)).toFixed(1));
+}
+
+/**
+ * Generador determinista de respaldo que cumple exactamente el contrato `DeckTacticalAnalysis`
+ * (`source: 'deterministic'`) para degradación elegante ante falta de clave o error de Gemini.
+ */
+export function generateDeterministicDeckTacticalAnalysis(params: {
+  deckNameEs?: string;
+  cards: DeckRecommendationCard[];
+  metaWinRate?: number;
+  metaCards?: MetaCardStat[];
+  metaSynergies?: CardSynergyPair[];
+  fallbackNotice?: string;
+}): DeckTacticalAnalysis {
+  const { cards, metaCards = [], metaSynergies = [], fallbackNotice } = params;
+  const avgElixir = Number(
+    (cards.reduce((sum, c) => sum + c.elixir, 0) / Math.max(1, cards.length)).toFixed(1)
+  );
+  const breakdown = evaluateDeckComposition(cards, metaSynergies);
+  const flaws = detectStructuralFlaws(cards);
+  const guide = generateTacticalGuide(cards, avgElixir);
+  const roadmap = computeDeckUpgradeRoadmap(cards, metaCards);
+
+  const winCons = cards.filter((c) => c.roles.includes('win_condition'));
+  const smallSpells = cards.filter((c) => c.roles.includes('spell_small'));
+  const bigSpells = cards.filter((c) => c.roles.includes('spell_big'));
+  const airUnits = cards.filter((c) => c.roles.includes('air_defense'));
+  const buildings = cards.filter((c) => c.category === 'Estructura');
+  const evolved = cards.filter((c) => c.evolutionLevel > 0);
+
+  const fortalezas: string[] = [];
+  if (breakdown.matchedSynergies.length > 0) {
+    fortalezas.push(`Sinergias competitivas clave: ${breakdown.matchedSynergies.join(', ')}.`);
+  }
+  if (winCons.length > 0) {
+    fortalezas.push(
+      `Condición de victoria consistente con ${winCons.map((w) => w.nameEs).join(' y ')} y ciclo de 4 cartas de ${breakdown.fourCardCycleCost} elixir.`
+    );
+  }
+  if (smallSpells.length > 0 && bigSpells.length > 0) {
+    fortalezas.push(
+      `Doble cobertura de hechizos (${smallSpells[0].nameEs} + ${bigSpells[0].nameEs}) para limpiar hordas y cerrar torres.`
+    );
+  }
+  if (evolved.length > 0) {
+    fortalezas.push(`Ventaja de evolución activa en ${evolved.map((e) => e.nameEs).join(', ')}.`);
+  }
+  if (fortalezas.length < 3) {
+    fortalezas.push(
+      `Curva de ${avgElixir} elixir equilibrada (puntuación ${breakdown.elixirCurveScore}/100) y cobertura táctica ${breakdown.coverageScore}/100.`
+    );
+  }
+
+  const debilidades: string[] = flaws.map((f) => `${f.title}: ${f.detail}`);
+  if (debilidades.length === 0) {
+    if (buildings.length === 0) {
+      debilidades.push('Sin estructura defensiva: exige posicionamiento exacto frente a Montapuercos o Globo Bombástico.');
+    }
+    if (avgElixir >= 3.8) {
+      debilidades.push('Coste elevado en 1x Elixir: un sobrecompromiso temprano expone la torre a castigo rápido.');
+    }
+    if (debilidades.length === 0) {
+      debilidades.push('Sin fallos estructurales críticos; el rendimiento depende de la disciplina de ciclo y niveles de cartas.');
+    }
+  }
+
+  const favorables: string[] = [];
+  const desfavorables: string[] = [];
+
+  if (smallSpells.length > 0) {
+    favorables.push(`Log Bait (Barril de Duendes / Princesa): ${smallSpells[0].nameEs} neutraliza su fuente principal de daño.`);
+  } else {
+    desfavorables.push('Log Bait (Barril de Duendes): la ausencia de hechizo pequeño encarece cada defensa en torre.');
+  }
+
+  if (buildings.length > 0 || breakdown.fourCardCycleCost <= 10) {
+    favorables.push(
+      `Ciclo Rápido de Montapuercos: ${buildings[0]?.nameEs || 'tu rotación rápida'} permite igualar su cadencia ofensiva.`
+    );
+  } else {
+    desfavorables.push('Ciclo Rápido de Montapuercos: sin estructura ni ciclo ágil resulta difícil negar golpes constantes.');
+  }
+
+  if (airUnits.length >= 2) {
+    favorables.push(`Mazos híbridos aéreos (Globo Bombástico): ${airUnits[0].nameEs} y ${airUnits[1].nameEs} cubren el aire con solvencia.`);
+  } else {
+    desfavorables.push('Sabueso de Lava con Globo Bombástico: defensa antiaérea limitada frente a empujes aéreos en 2x Elixir.');
+  }
+
+  if (bigSpells.length === 0) {
+    desfavorables.push('Mazos de Asedio (Ballesta / Mortero) y chozas: sin hechizo grande cuesta romper estructuras protegidas.');
+  } else if (desfavorables.length < 2) {
+    desfavorables.push('Beatdown pesado con Rayo (Gólem / Gigante Eléctrico): obliga a separar defensas para evitar valor de hechizo.');
+  }
+
+  const prioridadMejoras =
+    roadmap.length > 0
+      ? roadmap.slice(0, 4).map((item) => ({
+          carta: item.cardNameEs,
+          motivo: item.reasonEs,
+          roi: item.roiScore,
+        }))
+      : cards.slice(0, 3).map((c, idx) => ({
+          carta: c.nameEs,
+          motivo: c.roles.includes('win_condition')
+            ? 'Condición de victoria principal: maximiza el daño garantizado a torre en escalera.'
+            : c.category === 'Hechizo'
+              ? 'Hechizo táctico: mantiene umbrales de eliminación críticos frente a tropas rivales.'
+              : 'Unidad clave del núcleo defensivo y de contraataque.',
+          roi: Math.max(50, 85 - idx * 12),
+        }));
+
+  return {
+    source: 'deterministic',
+    ...(fallbackNotice ? { fallbackNotice } : {}),
+    generatedAt: new Date().toISOString(),
+    fortalezas: fortalezas.slice(0, 4),
+    debilidades: debilidades.slice(0, 4),
+    planFases: {
+      apertura1x: guide.apertura1x,
+      defensaContraataque: guide.defensaContraataque,
+      presion2x: guide.presion2x,
+    },
+    matchups: {
+      favorables: favorables.slice(0, 3),
+      desfavorables: desfavorables.slice(0, 3),
+    },
+    prioridadMejoras,
+  };
 }
 
 /**
@@ -561,12 +727,16 @@ export function buildOptimalDecks(params: {
 
   // 1. Ingesta estricta (exactamente 8 cartas únicas) desde Meta Top Decks
   for (const deck of metaDecks) {
-    if (!deck.cards) continue;
-    const uniqueCards = Array.from(new Map(deck.cards.map((c) => [c.key, c])).values());
+    if (!deck.cards || deck.cards.length !== 8) continue;
+    const uniqueCards = Array.from(
+      new Map(deck.cards.map((c) => [normalizeCardKey(c.key || c.nameEs), c])).entries()
+    )
+      .filter(([k]) => k.length > 0)
+      .map(([, c]) => c);
     if (uniqueCards.length !== 8) continue;
 
     const signature = uniqueCards
-      .map((c) => c.key)
+      .map((c) => normalizeCardKey(c.key || c.nameEs))
       .sort()
       .join('|');
     candidateMap.set(signature, {
@@ -582,10 +752,12 @@ export function buildOptimalDecks(params: {
 
   // 2. Ingesta estricta (exactamente 8 cartas únicas) desde player_*_meta_deck_fit.csv
   for (const row of csvDeckFits) {
-    if (!row.cardKeys || !row.cardsEs) continue;
+    if (!row.cardKeys || !row.cardsEs || row.cardKeys.length !== 8) continue;
     const uniquePairs = Array.from(
-      new Map(row.cardKeys.map((k, idx) => [k, row.cardsEs[idx] || k] as const)).entries()
-    );
+      new Map(
+        row.cardKeys.map((k, idx) => [normalizeCardKey(k), row.cardsEs[idx] || k] as const)
+      ).entries()
+    ).filter(([k]) => k.length > 0);
     if (uniquePairs.length !== 8) continue;
 
     const signature = uniquePairs
@@ -707,6 +879,7 @@ export function buildOptimalDecks(params: {
       metaWinRate: candidate.winrateMeta,
       avgElixir: computedElixir,
       breakdown,
+      upgradeRoadmap,
       criticalFlaws,
     });
 
@@ -739,3 +912,145 @@ export function buildOptimalDecks(params: {
     rank: idx + 1,
   }));
 }
+
+/**
+ * Evalúa un mazo personalizado de exactamente 8 cartas únicas armado desde cero en el Laboratorio,
+ * calculando puntaje competitivo, sinergias, curva de elixir, fallos estructurales y ROI de mejora.
+ */
+export function evaluateCustomDeck(params: {
+  cardKeys: string[];
+  playerCards: PlayerCard[];
+  metaCards?: MetaCardStat[];
+  metaSynergies?: CardSynergyPair[];
+  strategy: OptimizerStrategy;
+  deckNameEs?: string;
+}): DeckRecommendation | null {
+  const { cardKeys, playerCards, metaCards = [], metaSynergies = [], strategy, deckNameEs } = params;
+  const uniqueKeys = Array.from(new Set(cardKeys.map((k) => normalizeCardKey(k)).filter(Boolean)));
+  if (uniqueKeys.length !== 8) return null;
+
+  const hasPlayerCollection = playerCards.length > 0;
+  const collectionMap = new Map<string, PlayerCard>(playerCards.map((c) => [c.key, c]));
+  const metaCardMap = new Map<string, MetaCardStat>(metaCards.map((c) => [c.cardKey, c]));
+
+  const deckCards: DeckRecommendationCard[] = uniqueKeys.map((key) => {
+    const meta = getCardMeta(key);
+    const ownedCard = collectionMap.get(meta.key);
+
+    if (hasPlayerCollection && ownedCard) {
+      return {
+        key: meta.key,
+        nameEs: meta.nameEs,
+        elixir: ownedCard.elixir || meta.elixir,
+        rarity: ownedCard.rarity || meta.rarity,
+        category: meta.category,
+        playerLevel: ownedCard.displayLevel,
+        maxLevel: ownedCard.displayMaxLevel,
+        levelGap: Math.max(0, ownedCard.displayMaxLevel - ownedCard.displayLevel),
+        owned: true,
+        ownershipStatus: 'verificado',
+        evolutionLevel: ownedCard.evolutionLevel,
+        roles: meta.roles,
+      };
+    }
+
+    if (hasPlayerCollection && !ownedCard) {
+      return {
+        key: meta.key,
+        nameEs: meta.nameEs,
+        elixir: meta.elixir,
+        rarity: meta.rarity,
+        category: meta.category,
+        playerLevel: 0,
+        maxLevel: 15,
+        levelGap: 6,
+        owned: false,
+        ownershipStatus: 'no_desbloqueada',
+        evolutionLevel: 0,
+        roles: meta.roles,
+      };
+    }
+
+    return {
+      key: meta.key,
+      nameEs: meta.nameEs,
+      elixir: meta.elixir,
+      rarity: meta.rarity,
+      category: meta.category,
+      playerLevel: null,
+      maxLevel: 15,
+      levelGap: null,
+      owned: false,
+      ownershipStatus: 'sin_coleccion',
+      evolutionLevel: 0,
+      roles: meta.roles,
+    };
+  });
+
+  const avgElixir = deckCards.reduce((sum, c) => sum + c.elixir, 0) / 8;
+  const computedAvgGap: number | null = hasPlayerCollection
+    ? Number((deckCards.reduce((sum, c) => sum + (c.levelGap ?? 6), 0) / 8).toFixed(2))
+    : null;
+  const computedMaxed = hasPlayerCollection
+    ? deckCards.filter((c) => c.ownershipStatus === 'verificado' && c.playerLevel !== null && c.playerLevel >= c.maxLevel - 1).length
+    : 0;
+
+  // Estimar winrate de referencia a partir de las cartas presentes en el Meta (si hay datos)
+  const matchedMetaStats = deckCards
+    .map((c) => metaCardMap.get(c.key))
+    .filter((s): s is MetaCardStat => Boolean(s));
+  const estimatedWinRate =
+    matchedMetaStats.length > 0
+      ? matchedMetaStats.reduce((sum, s) => sum + s.winRate, 0) / matchedMetaStats.length
+      : 50.5;
+
+  const breakdown = evaluateDeckComposition(deckCards, metaSynergies);
+  const upgradeRoadmap = computeDeckUpgradeRoadmap(deckCards, metaCards);
+  const roiMap = new Map(upgradeRoadmap.map((r) => [r.cardKey, r.roiScore]));
+  const cardsWithRoi = deckCards.map((c) => ({
+    ...c,
+    upgradeRoiScore: roiMap.get(c.key),
+  }));
+
+  const flaws = detectStructuralFlaws(cardsWithRoi);
+  const guide = generateTacticalGuide(cardsWithRoi, avgElixir);
+  const criticalFlaws = flaws.filter((f) => f.severity === 'critico').length;
+
+  const compositeScore = computeDeckScore({
+    strategy,
+    avgLevelGap: computedAvgGap,
+    maxedCards: computedMaxed,
+    metaWinRate: estimatedWinRate,
+    avgElixir,
+    breakdown,
+    upgradeRoadmap,
+    criticalFlaws,
+  });
+
+  const signature = [...uniqueKeys].sort().join('|');
+  const winCon = cardsWithRoi.find((c) => c.roles.includes('win_condition'));
+  const resolvedName =
+    deckNameEs?.trim() || (winCon ? `Mazo Propio · ${winCon.nameEs}` : 'Mazo Personalizado');
+
+  return {
+    id: `custom-${signature}`,
+    signature,
+    rank: 0,
+    nameEs: resolvedName,
+    archetypeEs: guide.archetypeEs,
+    cards: cardsWithRoi,
+    brechaPromedioNivel: computedAvgGap,
+    cartasMaxeadas: computedMaxed,
+    costeMedioElixir: Number(avgElixir.toFixed(1)),
+    winrateMeta: Number(estimatedWinRate.toFixed(1)),
+    usoMeta: 0,
+    compositeScore,
+    breakdown,
+    upgradeRoadmap,
+    flaws,
+    guide,
+    source: 'custom',
+    hasPlayerCollection,
+  };
+}
+

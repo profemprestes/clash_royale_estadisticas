@@ -1,6 +1,6 @@
 // ./src/components/EmptyStatePanel.tsx
 import React from 'react';
-import { RefreshCw, Upload } from 'lucide-react';
+import { RefreshCw, Sparkles, Upload } from 'lucide-react';
 
 interface EmptyStatePanelProps {
   title: string;
@@ -11,6 +11,7 @@ interface EmptyStatePanelProps {
   apiLoading?: boolean;
   onOpenCsvHub: () => void;
   csvButtonLabel?: string;
+  onLoadDemo?: () => void;
 }
 
 export const EmptyStatePanel: React.FC<EmptyStatePanelProps> = ({
@@ -22,6 +23,7 @@ export const EmptyStatePanel: React.FC<EmptyStatePanelProps> = ({
   apiLoading = false,
   onOpenCsvHub,
   csvButtonLabel = 'Importar archivos CSV',
+  onLoadDemo,
 }) => {
   return (
     <section className="royal-panel p-7 sm:p-10">
@@ -53,7 +55,7 @@ export const EmptyStatePanel: React.FC<EmptyStatePanelProps> = ({
               type="button"
               onClick={onSyncApi}
               disabled={apiLoading}
-              className="btn-royal-gold inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-sm disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+              className="btn-royal-gold inline-flex min-h-[42px] items-center gap-2 rounded-lg px-4 py-2.5 text-sm disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <RefreshCw className={`h-4 w-4 ${apiLoading ? 'animate-spin' : ''}`} />
               <span>{apiLoading ? 'Consultando API...' : primaryApiLabel}</span>
@@ -63,15 +65,27 @@ export const EmptyStatePanel: React.FC<EmptyStatePanelProps> = ({
           <button
             type="button"
             onClick={onOpenCsvHub}
-            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-sm whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`inline-flex min-h-[42px] items-center gap-2 rounded-lg px-4 py-2.5 text-sm whitespace-nowrap shrink-0 cursor-pointer ${
               onSyncApi && primaryApiLabel ? 'btn-royal-blue' : 'btn-royal-gold'
             }`}
           >
             <Upload className="h-4 w-4" />
             <span>{csvButtonLabel}</span>
           </button>
+
+          {onLoadDemo && (
+            <button
+              type="button"
+              onClick={onLoadDemo}
+              className="btn-royal-slate inline-flex min-h-[42px] items-center gap-2 rounded-lg px-4 py-2.5 text-sm whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Sparkles className="h-4 w-4 text-amber-300" />
+              <span>Probar con datos demo</span>
+            </button>
+          )}
         </div>
       </div>
     </section>
   );
 };
+

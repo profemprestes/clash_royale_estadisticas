@@ -1,5 +1,5 @@
 // ./src/pages/MetaExplorerPage.tsx
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CartesianGrid,
   Cell,
@@ -32,12 +32,19 @@ const REGIONS = [
 type ElixirBand = 'todos' | 'rapido' | 'medio' | 'pesado';
 
 export const MetaExplorerPage: React.FC = () => {
-  const { meta, syncMetaFromApi, loadingMeta, metaError, clearMetaError, setDataHubOpen } = useRoyale();
+  const { meta, syncMetaFromApi, loadingMeta, metaError, clearMetaError, setDataHubOpen, loadDemoDataset } =
+    useRoyale();
   const isMobile = useIsMobile(640);
 
   const [selectedRegion, setSelectedRegion] = useState(meta.locationId || 'global');
   const [elixirBand, setElixirBand] = useState<ElixirBand>('todos');
   const [deckCardSearch, setDeckCardSearch] = useState('');
+
+  useEffect(() => {
+    if (meta.locationId) {
+      setSelectedRegion(meta.locationId);
+    }
+  }, [meta.locationId]);
 
   const hasData = meta.cards.length > 0 || meta.decks.length > 0;
 
@@ -127,6 +134,7 @@ export const MetaExplorerPage: React.FC = () => {
           onSyncApi={() => void syncMetaFromApi(selectedRegion)}
           apiLoading={loadingMeta}
           onOpenCsvHub={() => setDataHubOpen(true)}
+          onLoadDemo={loadDemoDataset}
         />
       )}
 
@@ -164,10 +172,23 @@ export const MetaExplorerPage: React.FC = () => {
                     Cuadrante superior derecho: cartas dominantes con alta presencia y más de 50% de victorias.
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-3 text-xs">
-                  <span className="text-emerald-400 font-semibold">≥ 53% WR</span>
-                  <span className="text-sky-300 font-semibold">49%–52.9%</span>
-                  <span className="text-amber-300 font-semibold">&lt; 49%</span>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
+                  <span className="inline-flex items-center gap-1.5 text-emerald-300 font-semibold">
+                    <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" aria-hidden="true" />
+                    <span>≥ 53% WR (Dominante)</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 text-sky-300 font-semibold">
+                    <span className="h-2.5 w-2.5 rounded-full bg-sky-400" aria-hidden="true" />
+                    <span>49%–52.9% (Sólida)</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 text-amber-300 font-semibold">
+                    <span className="h-2.5 w-2.5 rounded-full bg-amber-400" aria-hidden="true" />
+                    <span>&lt; 49% (Situacional)</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 text-sky-200/75 font-mono text-[11px] tabular-nums">
+                    <span className="w-3 border-t border-dashed border-amber-400" aria-hidden="true" />
+                    <span>50% WR · Uso medio {avgUsage}%</span>
+                  </span>
                 </div>
               </div>
 

@@ -15,15 +15,15 @@ const TIER_ORDER: Record<MergeTacticsUnit['tier'], number> = {
   C: 4,
 };
 
-const TIER_TEXT_COLOR: Record<MergeTacticsUnit['tier'], string> = {
-  S: 'text-amber-300',
-  A: 'text-cyan-300',
-  B: 'text-emerald-300',
-  C: 'text-slate-400',
+const TIER_BADGE_STYLES: Record<MergeTacticsUnit['tier'], string> = {
+  S: 'border-amber-300/80 bg-gradient-to-b from-[#FFE066] via-[#F5B014] to-[#C97306] text-[#1C1102] shadow-[0_2px_10px_rgba(245,176,20,0.35)]',
+  A: 'border-cyan-300/75 bg-gradient-to-b from-[#22D3EE]/30 to-[#0E7490]/45 text-cyan-200',
+  B: 'border-emerald-400/65 bg-gradient-to-b from-[#34D399]/25 to-[#065F46]/45 text-emerald-200',
+  C: 'border-slate-500/60 bg-[#112242] text-slate-300',
 };
 
 export const MergeTacticsPage: React.FC = () => {
-  const { mergeTactics, setDataHubOpen } = useRoyale();
+  const { mergeTactics, setDataHubOpen, loadDemoDataset } = useRoyale();
 
   const [tierFilter, setTierFilter] = useState<TierFilter>('Todos');
   const [rasgoFilter, setRasgoFilter] = useState<string>('Todos');
@@ -114,18 +114,19 @@ export const MergeTacticsPage: React.FC = () => {
           expectedFiles={['merge_tactics_strategy_summary.csv']}
           onOpenCsvHub={() => setDataHubOpen(true)}
           csvButtonLabel="Importar merge_tactics_strategy_summary.csv"
+          onLoadDemo={loadDemoDataset}
         />
       ) : (
         <section className="space-y-4">
           {/* Barra de filtros interactivos */}
           <div className="royal-panel flex flex-wrap items-center gap-3 p-4">
-            <div className="flex items-center gap-1 rounded-lg border border-[#264785] bg-[#08152E] p-0.5">
+            <div className="flex flex-wrap items-center gap-1 rounded-lg border border-[#264785] bg-[#08152E] p-1">
               {(['Todos', 'S', 'A', 'B', 'C'] as const).map((tier) => (
                 <button
                   key={tier}
                   type="button"
                   onClick={() => setTierFilter(tier)}
-                  className={`rounded-md px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`min-h-[38px] rounded-md px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     tierFilter === tier
                       ? 'bg-gradient-to-b from-[#FFE066] to-[#D9820B] text-[#1C1203]'
                       : 'text-slate-300 hover:text-white'
@@ -140,7 +141,7 @@ export const MergeTacticsPage: React.FC = () => {
               aria-label="Filtrar por rasgo"
               value={rasgoFilter}
               onChange={(e) => setRasgoFilter(e.target.value)}
-              className="rounded-lg border border-[#264785] bg-[#08152E] px-3 py-1.5 text-xs font-medium text-slate-100 focus:border-amber-400 focus:outline-none"
+              className="min-h-[40px] rounded-lg border border-[#264785] bg-[#08152E] px-3 py-1.5 text-xs font-medium text-slate-100 focus:border-amber-400 focus:outline-none"
             >
               <option value="Todos">Rasgo 1 / Rasgo 2: Todos</option>
               {uniqueRasgos.map((rasgo) => (
@@ -154,7 +155,7 @@ export const MergeTacticsPage: React.FC = () => {
               aria-label="Filtrar por coste de elixir"
               value={elixirFilter}
               onChange={(e) => setElixirFilter(e.target.value)}
-              className="rounded-lg border border-[#264785] bg-[#08152E] px-3 py-1.5 text-xs font-medium text-slate-100 focus:border-amber-400 focus:outline-none"
+              className="min-h-[40px] rounded-lg border border-[#264785] bg-[#08152E] px-3 py-1.5 text-xs font-medium text-slate-100 focus:border-amber-400 focus:outline-none"
             >
               <option value="Todos">Elixir: Todos</option>
               {uniqueElixirs.map((cost) => (
@@ -171,7 +172,7 @@ export const MergeTacticsPage: React.FC = () => {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Buscar unidad, rasgo o nota táctica..."
-                className="w-full rounded-lg border border-[#264785] bg-[#08152E] pl-8 pr-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-400 focus:border-amber-400 focus:outline-none"
+                className="min-h-[40px] w-full rounded-lg border border-[#264785] bg-[#08152E] pl-8 pr-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-400 focus:border-amber-400 focus:outline-none"
               />
             </div>
           </div>
@@ -246,8 +247,12 @@ export const MergeTacticsPage: React.FC = () => {
                 ) : (
                   filteredUnits.map((unit) => (
                     <tr key={unit.id} className="hover:bg-[#152B54]/60 transition-colors">
-                      <td className={`px-4 py-3 font-mono text-sm font-extrabold ${TIER_TEXT_COLOR[unit.tier]}`}>
-                        {unit.tier}
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <span
+                          className={`inline-flex min-w-[54px] items-center justify-center rounded-md border px-2 py-0.5 font-mono text-xs font-extrabold tracking-wide ${TIER_BADGE_STYLES[unit.tier]}`}
+                        >
+                          Tier {unit.tier}
+                        </span>
                       </td>
                       <td className="px-4 py-3">
                         <div className="font-display font-bold text-slate-100">{unit.nameEs}</div>

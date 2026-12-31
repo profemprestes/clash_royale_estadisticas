@@ -1,10 +1,13 @@
 // ./src/pages/AccountsDiagnosticPage.tsx
 import React, { useMemo, useState } from 'react';
 import {
+  Area,
+  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
   Cell,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -19,7 +22,9 @@ import {
   RefreshCw,
   Search,
   Sparkles,
+  Swords,
   Trash2,
+  TrendingUp,
   Trophy,
   X,
 } from 'lucide-react';
@@ -59,30 +64,34 @@ export const AccountsDiagnosticPage: React.FC = () => {
     playerError,
     clearPlayerError,
     setDataHubOpen,
+    loadDemoDataset,
     activeHardCounters,
     recentBattleStats,
     historicalWinRate,
   } = useRoyale();
 
   const isMobile = useIsMobile(640);
+  const isCompactMobile = useIsMobile(420);
 
   // Gestión de cuentas y confirmación destructiva
   const [showAddForm, setShowAddForm] = useState(false);
   const [newTag, setNewTag] = useState('');
   const [newAlias, setNewAlias] = useState('');
-  const [formError, setFormError] = useState<string | null>(null);
+  const [addFormError, setAddFormError] = useState<string | null>(null);
 
   const [editingTag, setEditingTag] = useState<string | null>(null);
   const [editTagValue, setEditTagValue] = useState('');
   const [editAliasValue, setEditAliasValue] = useState('');
+  const [editFormError, setEditFormError] = useState<string | null>(null);
   const [pendingDeleteTag, setPendingDeleteTag] = useState<string | null>(null);
 
-  // Filtros de colección de cartas
+  // Filtros de colección de cartas y batallas recientes
   const [cardSearch, setCardSearch] = useState('');
   const [rarityFilter, setRarityFilter] = useState<'Todas' | CardRarity>('Todas');
   const [onlyEvolved, setOnlyEvolved] = useState(false);
   const [cardSort, setCardSort] = useState<'nivel' | 'elixir' | 'nombre'>('nivel');
   const [collectionView, setCollectionView] = useState<'tarjetas' | 'tabla'>('tarjetas');
+  const [battleOutcomeFilter, setBattleOutcomeFilter] = useState<'todas' | 'victoria' | 'derrota'>('todas');
 
   const isLoadingActive = loadingPlayerTag === activeAccount?.tag;
 
@@ -120,12 +129,46 @@ export const AccountsDiagnosticPage: React.FC = () => {
   }, [activeAccount?.cards]);
 
   const hardCountersChartData = useMemo(() => {
-    const maxLen = isMobile ? 11 : 17;
-    return activeHardCounters.slice(0, isMobile ? 8 : 10).map((hc) => ({
+    const maxLen = isCompactMobile ? 9 : isMobile ? 12 : 16;
+    return activeHardCounters.slice(0, isCompactMobile ? 6 : isMobile ? 8 : 10).map((hc) => ({
       ...hc,
       shortName: hc.cardNameEs.length > maxLen ? `${hc.cardNameEs.slice(0, maxLen - 1)}…` : hc.cardNameEs,
     }));
-  }, [activeHardCounters, isMobile]);
+  }, [activeHardCounters, isMobile, isCompactMobile]);
+
+  const topHardCounterKeySet = useMemo(() => {
+    return new Set(activeHardCounters.slice(0, 5).filter((hc) => hc.lossRate >= 50).map((hc) => hc.cardKey));
+  }, [activeHardCounters]);
+
+  const winrateTrendData = useMemo(() => {
+    const sample = (activeAccount?.battlelog || []).slice(0, 25).reverse();
+    let wins = 0;
+    let decided = 0;
+    return sample.map((b, idx) => {
+      if (b.result === 'victoria') {
+        wins += 1;
+        decided += 1;
+      } else if (b.result === 'derrota') {
+        decided += 1;
+      }
+      const winRate = decided > 0 ? Number(((wins / decided) * 100).toFixed(1)) : 50;
+      return {
+        order: idx + 1,
+        label: `#${idx + 1}`,
+        winRate,
+        result: b.result,
+        crowns: `${b.playerCrowns}-${b.opponentCrowns}`,
+        modeEs: b.gameModeEs,
+        opponentName: b.opponentName || 'Rival',
+      };
+    });
+  }, [activeAccount?.battlelog]);
+
+  const filteredBattles = useMemo(() => {
+    const list = (activeAccount?.battlelog || []).slice(0, 25);
+    if (battleOutcomeFilter === 'todas') return list;
+    return list.filter((b) => b.result === battleOutcomeFilter);
+  }, [activeAccount?.battlelog, battleOutcomeFilter]);
 
   const pendingDeleteAccount = useMemo(
     () => accounts.find((a) => a.tag === pendingDeleteTag) || null,
@@ -134,10 +177,10 @@ export const AccountsDiagnosticPage: React.FC = () => {
 
   const handleAddAccount = (e: React.FormEvent) => {
     e.preventDefault();
-    setFormError(null);
+    setAddFormError(null);
     const res = addAccount(newTag, newAlias);
     if (!res.ok) {
-      setFormError(res.error || 'No se pudo agregar la cuenta.');
+      setAddFormError(res.error || 'No se pudo agregar la cuenta.');
       return;
     }
     setNewTag('');
@@ -149,17 +192,17 @@ export const AccountsDiagnosticPage: React.FC = () => {
     setEditingTag(tag);
     setEditTagValue(tag);
     setEditAliasValue(alias);
-    setFormError(null);
+    setEditFormError(null);
   };
 
   const handleSaveEdit = (oldTag: string) => {
     const res = updateAccount(oldTag, editTagValue, editAliasValue);
     if (!res.ok) {
-      setFormError(res.error || 'No se pudo actualizar la cuenta.');
+      setEditFormError(res.error || 'No se pudo actualizar la cuenta.');
       return;
     }
     setEditingTag(null);
-    setFormError(null);
+    setEditFormError(null);
   };
 
   const confirmDeleteAccount = () => {
@@ -214,38 +257,56 @@ export const AccountsDiagnosticPage: React.FC = () => {
               return (
                 <div
                   key={acc.tag}
-                  className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-400/60 bg-[#12264B] px-3 py-2 shadow-md"
+                  className="flex flex-col gap-1.5 rounded-xl border border-amber-400/60 bg-[#12264B] px-3 py-2 shadow-md"
                 >
-                  <input
-                    type="text"
-                    value={editAliasValue}
-                    onChange={(e) => setEditAliasValue(e.target.value)}
-                    placeholder="Alias"
-                    className="w-32 rounded-md border border-[#2C4F8F] bg-[#07132A] px-2 py-1 text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
-                  />
-                  <input
-                    type="text"
-                    value={editTagValue}
-                    onChange={(e) => setEditTagValue(e.target.value)}
-                    placeholder="#89GULJPGL"
-                    className="w-28 rounded-md border border-[#2C4F8F] bg-[#07132A] px-2 py-1 font-mono text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => handleSaveEdit(acc.tag)}
-                    aria-label="Guardar cuenta"
-                    className="rounded-md bg-emerald-600 p-1.5 text-white hover:bg-emerald-500 cursor-pointer"
-                  >
-                    <Check className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setEditingTag(null)}
-                    aria-label="Cancelar edición"
-                    className="btn-royal-slate rounded-md p-1.5 cursor-pointer"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={editAliasValue}
+                      onChange={(e) => {
+                        setEditAliasValue(e.target.value);
+                        if (editFormError) setEditFormError(null);
+                      }}
+                      placeholder="Alias"
+                      aria-label="Editar alias de cuenta"
+                      className="w-32 rounded-md border border-[#2C4F8F] bg-[#07132A] px-2 py-1 text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={editTagValue}
+                      onChange={(e) => {
+                        setEditTagValue(e.target.value);
+                        if (editFormError) setEditFormError(null);
+                      }}
+                      placeholder="#89GULJPGL"
+                      aria-label="Editar etiqueta de jugador"
+                      className="w-28 rounded-md border border-[#2C4F8F] bg-[#07132A] px-2 py-1 font-mono text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleSaveEdit(acc.tag)}
+                      aria-label="Guardar cuenta"
+                      className="rounded-md bg-emerald-600 p-1.5 text-white hover:bg-emerald-500 cursor-pointer"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingTag(null);
+                        setEditFormError(null);
+                      }}
+                      aria-label="Cancelar edición"
+                      className="btn-royal-slate rounded-md p-1.5 cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  {editFormError && (
+                    <p role="alert" className="text-[11px] font-semibold text-rose-300">
+                      {editFormError}
+                    </p>
+                  )}
                 </div>
               );
             }
@@ -304,56 +365,64 @@ export const AccountsDiagnosticPage: React.FC = () => {
 
         {/* Formulario agregar cuenta */}
         {showAddForm && (
-          <form onSubmit={handleAddAccount} className="royal-panel flex flex-wrap items-end gap-3 p-4">
-            <div className="space-y-1">
-              <label htmlFor="new-player-tag" className="block text-xs font-semibold text-sky-200">
-                Etiqueta de jugador (#PLAYER_TAG)
-              </label>
-              <input
-                id="new-player-tag"
-                type="text"
-                required
-                value={newTag}
-                onChange={(e) => setNewTag(e.target.value)}
-                placeholder="#89GULJPGL"
-                className="w-44 rounded-lg border border-[#2C4F8F] bg-[#07132A] px-3 py-2 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
-              />
-            </div>
+          <form onSubmit={handleAddAccount} className="royal-panel p-4 space-y-3">
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="space-y-1">
+                <label htmlFor="new-player-tag" className="block text-xs font-semibold text-sky-200">
+                  Etiqueta de jugador (#PLAYER_TAG)
+                </label>
+                <input
+                  id="new-player-tag"
+                  type="text"
+                  required
+                  value={newTag}
+                  onChange={(e) => {
+                    setNewTag(e.target.value);
+                    if (addFormError) setAddFormError(null);
+                  }}
+                  placeholder="#89GULJPGL"
+                  className="w-44 rounded-lg border border-[#2C4F8F] bg-[#07132A] px-3 py-2 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+                />
+              </div>
 
-            <div className="space-y-1">
-              <label htmlFor="new-player-alias" className="block text-xs font-semibold text-sky-200">
-                Alias opcional
-              </label>
-              <input
-                id="new-player-alias"
-                type="text"
-                value={newAlias}
-                onChange={(e) => setNewAlias(e.target.value)}
-                placeholder="Ej. Cuenta Smurf"
-                className="w-48 rounded-lg border border-[#2C4F8F] bg-[#07132A] px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
-              />
-            </div>
+              <div className="space-y-1">
+                <label htmlFor="new-player-alias" className="block text-xs font-semibold text-sky-200">
+                  Alias opcional
+                </label>
+                <input
+                  id="new-player-alias"
+                  type="text"
+                  value={newAlias}
+                  onChange={(e) => setNewAlias(e.target.value)}
+                  placeholder="Ej. Cuenta Smurf"
+                  className="w-48 rounded-lg border border-[#2C4F8F] bg-[#07132A] px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+                />
+              </div>
 
-            <button
-              type="submit"
-              className="btn-royal-blue rounded-lg px-4 py-2 text-xs cursor-pointer"
-            >
-              Guardar cuenta
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setShowAddForm(false);
-                setFormError(null);
-              }}
-              className="btn-royal-slate rounded-lg px-3.5 py-2 text-xs cursor-pointer"
-            >
-              Cancelar
-            </button>
+              <button
+                type="submit"
+                className="btn-royal-blue rounded-lg px-4 py-2 text-xs cursor-pointer"
+              >
+                Guardar cuenta
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAddForm(false);
+                  setAddFormError(null);
+                }}
+                className="btn-royal-slate rounded-lg px-3.5 py-2 text-xs cursor-pointer"
+              >
+                Cancelar
+              </button>
+            </div>
+            {addFormError && (
+              <p role="alert" className="text-xs font-semibold text-rose-300">
+                {addFormError}
+              </p>
+            )}
           </form>
         )}
-
-        {formError && <p className="text-xs font-medium text-rose-400">{formError}</p>}
       </section>
 
       {/* Modal de confirmación antes de acción destructiva (eliminar cuenta) */}
@@ -438,6 +507,7 @@ export const AccountsDiagnosticPage: React.FC = () => {
           onSyncApi={() => void syncAccountFromApi(activeAccount?.tag)}
           apiLoading={isLoadingActive}
           onOpenCsvHub={() => setDataHubOpen(true)}
+          onLoadDemo={loadDemoDataset}
         />
       )}
 
@@ -592,65 +662,358 @@ export const AccountsDiagnosticPage: React.FC = () => {
                 <span className="font-mono text-amber-300">player_*_battlelog.csv</span> para completar este diagnóstico.
               </div>
             ) : (
-              <div className="w-full" style={{ height: isMobile ? 290 : 350 }}>
+              <div className="w-full" style={{ height: isCompactMobile ? 270 : isMobile ? 300 : 350 }}>
                 <ResponsiveContainer width="100%" height="100%">
-                  <BarChart
-                    data={hardCountersChartData}
-                    layout="vertical"
-                    margin={{ top: 6, right: isMobile ? 14 : 28, left: isMobile ? 4 : 12, bottom: 6 }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#1E3A6D" horizontal={false} />
-                    <XAxis
-                      type="number"
-                      domain={[0, 100]}
-                      tickCount={isMobile ? 4 : 6}
-                      tickFormatter={(v) => `${v}%`}
-                      stroke="#64748B"
-                      tick={{ fill: '#BAE6FD', fontSize: isMobile ? 10 : 12, fontFamily: 'JetBrains Mono' }}
-                    />
-                    <YAxis
-                      type="category"
-                      dataKey="shortName"
-                      width={isMobile ? 92 : 136}
-                      stroke="#64748B"
-                      tick={{ fill: '#F1F5F9', fontSize: isMobile ? 11 : 12 }}
-                    />
-                    <Tooltip
-                      cursor={{ fill: 'rgba(59, 130, 246, 0.12)' }}
-                      content={({ active, payload }) => {
-                        if (!active || !payload || payload.length === 0) return null;
-                        const d = payload[0].payload as (typeof hardCountersChartData)[number];
-                        return (
-                          <div className="rounded-xl border border-amber-400/50 bg-[#08152E] px-3.5 py-2.5 text-xs shadow-2xl">
-                            <div className="font-display font-bold text-amber-300">{d.cardNameEs}</div>
-                            <div className="mt-1 space-y-0.5 font-mono text-slate-200 tabular-nums">
-                              <div>
-                                Derrotas: <span className="text-rose-400 font-bold">{d.lossRate}%</span> ({d.losses}/{d.matches})
-                              </div>
-                              <div>
-                                Victorias: <span className="text-emerald-400">{d.winRate}%</span> ({d.wins}/{d.matches})
-                              </div>
-                              <div className="text-sky-200/70">
-                                {d.rarity} · {d.elixir} elixir
+                  {isCompactMobile ? (
+                    <BarChart
+                      data={hardCountersChartData}
+                      margin={{ top: 8, right: 8, left: -12, bottom: 28 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" stroke="#1E3A6D" vertical={false} />
+                      <XAxis
+                        type="category"
+                        dataKey="shortName"
+                        interval={0}
+                        angle={-28}
+                        textAnchor="end"
+                        height={54}
+                        stroke="#64748B"
+                        tick={{ fill: '#F1F5F9', fontSize: 10 }}
+                      />
+                      <YAxis
+                        type="number"
+                        domain={[0, 100]}
+                        tickCount={4}
+                        tickFormatter={(v) => `${v}%`}
+                        stroke="#64748B"
+                        tick={{ fill: '#BAE6FD', fontSize: 10, fontFamily: 'JetBrains Mono' }}
+                      />
+                      <Tooltip
+                        cursor={{ fill: 'rgba(59, 130, 246, 0.12)' }}
+                        content={({ active, payload }) => {
+                          if (!active || !payload || payload.length === 0) return null;
+                          const d = payload[0].payload as (typeof hardCountersChartData)[number];
+                          return (
+                            <div className="rounded-xl border border-amber-400/50 bg-[#08152E] px-3.5 py-2.5 text-xs shadow-2xl">
+                              <div className="font-display font-bold text-amber-300">{d.cardNameEs}</div>
+                              <div className="mt-1 space-y-0.5 font-mono text-slate-200 tabular-nums">
+                                <div>
+                                  Derrotas: <span className="text-rose-400 font-bold">{d.lossRate}%</span> ({d.losses}/{d.matches})
+                                </div>
+                                <div>
+                                  Victorias: <span className="text-emerald-400">{d.winRate}%</span> ({d.wins}/{d.matches})
+                                </div>
+                                <div className="text-sky-200/70">
+                                  {d.rarity} · {d.elixir} elixir
+                                </div>
                               </div>
                             </div>
-                          </div>
-                        );
-                      }}
-                    />
-                    <Bar dataKey="lossRate" radius={[0, 6, 6, 0]} maxBarSize={isMobile ? 20 : 26}>
-                      {hardCountersChartData.map((entry) => (
-                        <Cell
-                          key={entry.cardKey}
-                          fill={entry.lossRate >= 65 ? '#F43F5E' : entry.lossRate >= 50 ? '#F5B014' : '#38BDF8'}
-                        />
-                      ))}
-                    </Bar>
-                  </BarChart>
+                          );
+                        }}
+                      />
+                      <Bar dataKey="lossRate" radius={[6, 6, 0, 0]} maxBarSize={28}>
+                        {hardCountersChartData.map((entry) => (
+                          <Cell
+                            key={entry.cardKey}
+                            fill={entry.lossRate >= 65 ? '#F43F5E' : entry.lossRate >= 50 ? '#F5B014' : '#38BDF8'}
+                          />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  ) : (
+                    <BarChart
+                      data={hardCountersChartData}
+                      layout="vertical"
+                      margin={{ top: 6, right: isMobile ? 16 : 28, left: 4, bottom: 6 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" stroke="#1E3A6D" horizontal={false} />
+                      <XAxis
+                        type="number"
+                        domain={[0, 100]}
+                        tickCount={isMobile ? 4 : 6}
+                        tickFormatter={(v) => `${v}%`}
+                        stroke="#64748B"
+                        tick={{ fill: '#BAE6FD', fontSize: isMobile ? 10 : 12, fontFamily: 'JetBrains Mono' }}
+                      />
+                      <YAxis
+                        type="category"
+                        dataKey="shortName"
+                        width={isMobile ? 88 : 118}
+                        stroke="#64748B"
+                        tick={{ fill: '#F1F5F9', fontSize: isMobile ? 11 : 12 }}
+                      />
+                      <Tooltip
+                        cursor={{ fill: 'rgba(59, 130, 246, 0.12)' }}
+                        content={({ active, payload }) => {
+                          if (!active || !payload || payload.length === 0) return null;
+                          const d = payload[0].payload as (typeof hardCountersChartData)[number];
+                          return (
+                            <div className="rounded-xl border border-amber-400/50 bg-[#08152E] px-3.5 py-2.5 text-xs shadow-2xl">
+                              <div className="font-display font-bold text-amber-300">{d.cardNameEs}</div>
+                              <div className="mt-1 space-y-0.5 font-mono text-slate-200 tabular-nums">
+                                <div>
+                                  Derrotas: <span className="text-rose-400 font-bold">{d.lossRate}%</span> ({d.losses}/{d.matches})
+                                </div>
+                                <div>
+                                  Victorias: <span className="text-emerald-400">{d.winRate}%</span> ({d.wins}/{d.matches})
+                                </div>
+                                <div className="text-sky-200/70">
+                                  {d.rarity} · {d.elixir} elixir
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        }}
+                      />
+                      <Bar dataKey="lossRate" radius={[0, 6, 6, 0]} maxBarSize={isMobile ? 20 : 26}>
+                        {hardCountersChartData.map((entry) => (
+                          <Cell
+                            key={entry.cardKey}
+                            fill={entry.lossRate >= 65 ? '#F43F5E' : entry.lossRate >= 50 ? '#F5B014' : '#38BDF8'}
+                          />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  )}
                 </ResponsiveContainer>
               </div>
             )}
           </section>
+
+          {/* Evolución de Winrate y Tabla de Batallas Recientes */}
+          {activeAccount.battlelog.length > 0 && (
+            <section className="space-y-6">
+              {/* Gráfico de Evolución de Winrate Reciente */}
+              <div className="royal-panel p-5 sm:p-6 space-y-4">
+                <div className="flex flex-wrap items-end justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <TrendingUp className="h-4 w-4 text-emerald-400" />
+                      <h2 className="royal-heading text-base font-bold text-slate-50">
+                        Evolución de Winrate Reciente
+                      </h2>
+                    </div>
+                    <p className="mt-0.5 text-xs text-sky-200/70">
+                      Progresión acumulada de victorias en tus últimas {winrateTrendData.length} partidas (de más antigua a más reciente).
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-3 text-xs font-mono tabular-nums">
+                    <span className="text-emerald-300 font-bold">
+                      {recentBattleStats.recentWins}V
+                    </span>
+                    <span className="text-sky-500/50" aria-hidden="true">·</span>
+                    <span className="text-rose-400 font-bold">
+                      {recentBattleStats.recentLosses}D
+                    </span>
+                    <span className="text-sky-500/50" aria-hidden="true">·</span>
+                    <span className="text-amber-300">
+                      Ref. 50%
+                    </span>
+                  </div>
+                </div>
+
+                <div className="w-full" style={{ height: isCompactMobile ? 210 : 250 }}>
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart
+                      data={winrateTrendData}
+                      margin={{ top: 10, right: isCompactMobile ? 8 : 20, left: isCompactMobile ? -16 : -4, bottom: 4 }}
+                    >
+                      <defs>
+                        <linearGradient id="winrateAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="#10B981" stopOpacity={0.38} />
+                          <stop offset="95%" stopColor="#10B981" stopOpacity={0.02} />
+                        </linearGradient>
+                      </defs>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#1E3A6D" vertical={false} />
+                      <XAxis
+                        dataKey="label"
+                        stroke="#64748B"
+                        tick={{ fill: '#BAE6FD', fontSize: isCompactMobile ? 10 : 11, fontFamily: 'JetBrains Mono' }}
+                        interval={isCompactMobile ? 2 : 1}
+                      />
+                      <YAxis
+                        domain={[0, 100]}
+                        tickCount={5}
+                        tickFormatter={(v) => `${v}%`}
+                        stroke="#64748B"
+                        tick={{ fill: '#BAE6FD', fontSize: isCompactMobile ? 10 : 11, fontFamily: 'JetBrains Mono' }}
+                      />
+                      <ReferenceLine y={50} stroke="#F5B014" strokeOpacity={0.55} strokeDasharray="4 4" />
+                      <Tooltip
+                        content={({ active, payload }) => {
+                          if (!active || !payload || payload.length === 0) return null;
+                          const pt = payload[0].payload as (typeof winrateTrendData)[number];
+                          return (
+                            <div className="rounded-xl border border-amber-400/50 bg-[#08152E] px-3.5 py-2.5 text-xs shadow-2xl">
+                              <div className="font-display font-bold text-amber-300">
+                                Partida {pt.label} · vs. {pt.opponentName}
+                              </div>
+                              <div className="mt-1 space-y-0.5 font-mono text-slate-200 tabular-nums">
+                                <div>
+                                  Winrate acumulado:{' '}
+                                  <span className={pt.winRate >= 50 ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                                    {pt.winRate}%
+                                  </span>
+                                </div>
+                                <div>
+                                  Resultado:{' '}
+                                  <span
+                                    className={
+                                      pt.result === 'victoria'
+                                        ? 'text-emerald-300'
+                                        : pt.result === 'derrota'
+                                          ? 'text-rose-300'
+                                          : 'text-slate-300'
+                                    }
+                                  >
+                                    {pt.result === 'victoria' ? 'Victoria' : pt.result === 'derrota' ? 'Derrota' : 'Empate'} ({pt.crowns})
+                                  </span>
+                                </div>
+                                <div className="text-sky-200/70">{pt.modeEs}</div>
+                              </div>
+                            </div>
+                          );
+                        }}
+                      />
+                      <Area
+                        type="monotone"
+                        dataKey="winRate"
+                        stroke="#34D399"
+                        strokeWidth={2.5}
+                        fill="url(#winrateAreaGrad)"
+                        dot={{ r: isCompactMobile ? 2.5 : 3.5, fill: '#08152E', stroke: '#34D399', strokeWidth: 2 }}
+                        activeDot={{ r: 5, fill: '#F5B014', stroke: '#FFFFFF', strokeWidth: 1.5 }}
+                      />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+
+              {/* Tabla de Batallas Recientes */}
+              <div className="royal-panel overflow-hidden">
+                <div className="flex flex-col gap-3 border-b border-[#22417A]/80 bg-[#0A1834]/90 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <Swords className="h-4 w-4 text-amber-400" />
+                      <h2 className="royal-heading text-base font-bold text-slate-50">
+                        Historial de Batallas Recientes
+                      </h2>
+                    </div>
+                    <p className="mt-0.5 text-xs text-sky-200/70">
+                      Las cartas rivales marcadas en rojo corresponden a tus Hard Counters principales.
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-1 rounded-lg border border-[#264785] bg-[#08152E] p-0.5 self-start sm:self-auto">
+                    {(
+                      [
+                        { id: 'todas', label: 'Todas' },
+                        { id: 'victoria', label: 'Victorias' },
+                        { id: 'derrota', label: 'Derrotas' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setBattleOutcomeFilter(opt.id)}
+                        className={`min-h-[34px] rounded-md px-3 py-1 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                          battleOutcomeFilter === opt.id
+                            ? 'bg-gradient-to-b from-[#FFE066] to-[#D9820B] text-[#1C1203]'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-[#22417A]/75 bg-[#08152E] text-sky-200/75">
+                      <tr>
+                        <th className="px-4 py-3 font-semibold">Resultado</th>
+                        <th className="px-4 py-3 font-semibold">Modo y Rival</th>
+                        <th className="px-4 py-3 font-semibold text-center">Coronas</th>
+                        <th className="px-4 py-3 font-semibold text-right">Trofeos</th>
+                        <th className="px-4 py-3 font-semibold">Mazo Rival (Español)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#1D386B]/70">
+                      {filteredBattles.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="px-4 py-6 text-center text-sky-200/70">
+                            No hay batallas recientes con este filtro.
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredBattles.map((battle) => (
+                          <tr key={battle.id} className="hover:bg-[#152B54]/60 transition-colors">
+                            <td className="px-4 py-3 whitespace-nowrap">
+                              <span
+                                className={`inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-[11px] font-bold ${
+                                  battle.result === 'victoria'
+                                    ? 'border-emerald-400/50 bg-emerald-950/50 text-emerald-300'
+                                    : battle.result === 'derrota'
+                                      ? 'border-rose-400/50 bg-rose-950/50 text-rose-300'
+                                      : 'border-slate-500/50 bg-slate-900/60 text-slate-300'
+                                }`}
+                              >
+                                {battle.result === 'victoria'
+                                  ? 'Victoria'
+                                  : battle.result === 'derrota'
+                                    ? 'Derrota'
+                                    : 'Empate'}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 whitespace-nowrap">
+                              <div className="font-display font-bold text-slate-100">
+                                {battle.opponentName || 'Rival'}
+                              </div>
+                              <div className="text-[11px] text-sky-200/65">{battle.gameModeEs}</div>
+                            </td>
+                            <td className="px-4 py-3 text-center font-mono font-bold text-amber-200 tabular-nums whitespace-nowrap">
+                              {battle.playerCrowns} – {battle.opponentCrowns}
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono font-bold tabular-nums whitespace-nowrap">
+                              {typeof battle.trophyChange === 'number' && battle.trophyChange !== 0 ? (
+                                <span className={battle.trophyChange > 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                                  {battle.trophyChange > 0 ? `+${battle.trophyChange}` : battle.trophyChange}
+                                </span>
+                              ) : (
+                                <span className="text-slate-500">—</span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="flex flex-wrap gap-1.5 min-w-[260px]">
+                                {battle.opponentDeckEs.map((cardName, idx) => {
+                                  const key = battle.opponentDeckKeys[idx] || '';
+                                  const isHardCounter = topHardCounterKeySet.has(key);
+                                  return (
+                                    <span
+                                      key={`${battle.id}-${idx}`}
+                                      title={isHardCounter ? 'Carta presente en tus Hard Counters principales' : undefined}
+                                      className={`rounded border px-2 py-0.5 text-[11px] font-medium ${
+                                        isHardCounter
+                                          ? 'border-rose-400/60 bg-rose-950/55 text-rose-200 font-semibold'
+                                          : 'border-[#254580] bg-[#0B1934] text-slate-200'
+                                      }`}
+                                    >
+                                      {cardName}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </section>
+          )}
 
           {/* Colección de Cartas */}
           <section className="space-y-4">
