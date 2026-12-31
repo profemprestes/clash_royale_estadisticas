@@ -1,7 +1,23 @@
 // ./src/hooks/useRoyale.ts
-import { useContext, useMemo } from 'react';
+import { useContext, useEffect, useMemo, useState } from 'react';
 import { RoyaleContext } from '../context/RoyaleContext';
 import { buildOptimalDecks, computeHardCountersFromBattles } from '../lib/deck-optimizer';
+
+export function useIsMobile(breakpoint = 640): boolean {
+  const [isMobile, setIsMobile] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < breakpoint : false
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia(`(max-width: ${breakpoint - 1}px)`);
+    const update = () => setIsMobile(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, [breakpoint]);
+
+  return isMobile;
+}
 
 export function useRoyale() {
   const ctx = useContext(RoyaleContext);
@@ -41,7 +57,6 @@ export function useRoyale() {
     const decided = wins + losses;
     const recentWinRate = decided > 0 ? Number(((wins / decided) * 100).toFixed(1)) : 0;
 
-    // Racha actual
     const firstDecided = sample.find((b) => b.result !== 'empate');
     let streakCount = 0;
     const streakType = firstDecided ? (firstDecided.result as 'victoria' | 'derrota') : null;
@@ -53,7 +68,6 @@ export function useRoyale() {
       }
     }
 
-    // Modo de juego predominante
     const modeCounts = new Map<string, number>();
     for (const b of sample) {
       modeCounts.set(b.gameModeEs, (modeCounts.get(b.gameModeEs) || 0) + 1);
@@ -93,11 +107,13 @@ export function useRoyale() {
     return buildOptimalDecks({
       playerCards: activeAccount.cards,
       metaDecks: ctx.meta.decks,
+      metaCards: ctx.meta.cards,
+      metaSynergies: ctx.meta.synergies,
       csvDeckFits: activeAccount.metaDeckFitCsv,
       strategy: ctx.optimizerStrategy,
       topN: 3,
     });
-  }, [activeAccount, ctx.meta.decks, ctx.optimizerStrategy]);
+  }, [activeAccount, ctx.meta.decks, ctx.meta.cards, ctx.meta.synergies, ctx.optimizerStrategy]);
 
   return {
     ...ctx,

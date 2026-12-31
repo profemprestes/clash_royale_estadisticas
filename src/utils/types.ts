@@ -165,35 +165,98 @@ export interface TacticalPlayGuide {
 
 export type OptimizerStrategy = 'equilibrado' | 'nivel' | 'winrate' | 'ciclo';
 
+export type CardOwnershipStatus = 'verificado' | 'no_desbloqueada' | 'sin_coleccion';
+
+export interface DeckUpgradeRoi {
+  cardKey: string;
+  cardNameEs: string;
+  rarity: CardRarity;
+  currentLevel: number;
+  maxLevel: number;
+  levelGap: number;
+  roiScore: number; // 0 - 100
+  priority: 'Alta' | 'Media' | 'Baja';
+  reasonEs: string;
+}
+
+export interface DeckScoreBreakdown {
+  synergyScore: number; // 0 - 100
+  elixirCurveScore: number; // 0 - 100
+  coverageScore: number; // 0 - 100
+  fourCardCycleCost: number;
+  matchedSynergies: string[];
+}
+
 export interface DeckRecommendationCard {
   key: string;
   nameEs: string;
   elixir: number;
   rarity: CardRarity;
   category: CardCategory;
-  playerLevel: number;
+  playerLevel: number | null;
   maxLevel: number;
-  levelGap: number;
+  levelGap: number | null;
   owned: boolean;
+  ownershipStatus: CardOwnershipStatus;
   evolutionLevel: number;
   roles: CardRoleTag[];
+  upgradeRoiScore?: number;
 }
 
 export interface DeckRecommendation {
   id: string;
+  signature: string;
   rank: number;
   nameEs: string;
   archetypeEs: string;
   cards: DeckRecommendationCard[];
-  brechaPromedioNivel: number;
+  brechaPromedioNivel: number | null;
   cartasMaxeadas: number;
   costeMedioElixir: number;
   winrateMeta: number;
   usoMeta: number;
   compositeScore: number;
+  breakdown: DeckScoreBreakdown;
+  upgradeRoadmap: DeckUpgradeRoi[];
   flaws: StructuralFlaw[];
   guide: TacticalPlayGuide;
   source: 'optimizer' | 'csv_fit';
+  hasPlayerCollection: boolean;
+}
+
+export interface DeckMatchupEntry {
+  archetypeEs: string;
+  keyCardsEs: string[];
+  verdict: 'Favorable' | 'Equilibrado' | 'Desfavorable';
+  tipEs: string;
+}
+
+export interface AiUpgradePriority {
+  cardNameEs: string;
+  currentLevel: number;
+  maxLevel: number;
+  priority: 'Alta' | 'Media' | 'Baja';
+  roiScore: number;
+  reasonEs: string;
+}
+
+export interface AiDeckAnalysis {
+  source: 'gemini' | 'determinista';
+  model?: string;
+  fallbackNotice?: string;
+  generatedAt: string;
+  archetypeEs: string;
+  headlineVerdictEs: string;
+  strengthsEs: string[];
+  weaknessesEs: string[];
+  gameplan: {
+    apertura1x: string;
+    defensaContraataque: string;
+    dobleElixirMuerteSubita: string;
+  };
+  matchups: DeckMatchupEntry[];
+  upgradePriorities: AiUpgradePriority[];
+  elixirDisciplineTipEs: string;
 }
 
 export interface MergeTacticsUnit {
@@ -255,6 +318,7 @@ export interface ServerHealthStatus {
   ok: boolean;
   outboundIp: string | null;
   apiKeyConfigured: boolean;
+  geminiConfigured?: boolean;
   baseUrl: string;
   checkedAt: string;
   ipError?: string;

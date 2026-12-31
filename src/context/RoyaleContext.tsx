@@ -1,11 +1,19 @@
 // ./src/context/RoyaleContext.tsx
-import React, { createContext, useCallback, useEffect, useState } from 'react';
-import { ClashApiError, fetchMetaFromApi, fetchPlayerFromApi, fetchServerHealth } from '../services/clashApi';
+import React, { createContext, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ClashApiError,
+  fetchMetaFromApi,
+  fetchPlayerFromApi,
+  fetchServerHealth,
+  requestDeckAiAnalysis,
+} from '../services/clashApi';
 import { parseRoyaleCsvFile } from '../utils/csvParsers';
 import type {
   ActiveNavSection,
+  AiDeckAnalysis,
   ApiErrorInfo,
-  CsvFileKind,
+  DeckRecommendation,
+  HardCounterEntry,
   ImportedCsvRecord,
   MergeTacticsUnit,
   MetaDataset,
@@ -113,6 +121,8 @@ export interface RoyaleContextValue {
   playerError: ApiErrorInfo | null;
   metaError: ApiErrorInfo | null;
   toasts: ToastMessage[];
+  deckAnalyses: Record<string, AiDeckAnalysis>;
+  analyzingDeckKey: string | null;
 
   setActiveNav: (nav: ActiveNavSection) => void;
   setDataHubOpen: (open: boolean) => void;
@@ -124,6 +134,11 @@ export interface RoyaleContextValue {
   checkServerHealth: () => Promise<void>;
   syncAccountFromApi: (tag?: string) => Promise<void>;
   syncMetaFromApi: (locationId?: string) => Promise<void>;
+  analyzeDeckWithAi: (
+    deck: DeckRecommendation,
+    hardCounters: HardCounterEntry[],
+    playerTrophies?: number
+  ) => Promise<void>;
   importCsvFiles: (files: FileList | File[], targetAccountTag?: string) => Promise<{ imported: number; errors: string[] }>;
   removeImportedFile: (recordId: string) => void;
   clearAllData: () => void;
@@ -146,6 +161,12 @@ export const RoyaleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [playerError, setPlayerError] = useState<ApiErrorInfo | null>(null);
   const [metaError, setMetaError] = useState<ApiErrorInfo | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [deckAnalyses, setDeckAnalyses] = useState<Record<string, AiDeckAnalysis>>({});
+  const [analyzingDeckKey, setAnalyzingDeckKey] = useState<string | null>(null);
+
+  // Ref sincronizada para validaciones puras fuera de los updaters de React 19
+  const accountsRef = useRef<PlayerAccountData[]>(workspace.accounts);
+  accountsRef.current = workspace.accounts;
 
   const pushToast = useCallback((tone: ToastMessage['tone'], text: string) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -159,12 +180,11 @@ export const RoyaleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  // Persistencia automática en localStorage
   useEffect(() => {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(workspace));
     } catch {
-      // Si se alcanza cuota de almacenamiento del navegador, evitar caída de la app
+      // Ignorar si se alcanza cuota de almacenamiento local
     }
   }, [workspace]);
 
@@ -178,6 +198,7 @@ export const RoyaleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ok: false,
         outboundIp: null,
         apiKeyConfigured: false,
+        geminiConfigured: false,
         baseUrl: 'https://api.clashroyale.com/v1',
         checkedAt: new Date().toISOString(),
         ipError: 'No se pudo contactar /api/clash/health.',
@@ -187,7 +208,6 @@ export const RoyaleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, []);
 
-  // Consultar salud/IP saliente al montar en segundo plano
   useEffect(() => {
     void checkServerHealth();
   }, [checkServerHealth]);
@@ -200,6 +220,7 @@ export const RoyaleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }));
   }, []);
 
+  // Validación previa fuera del updater para pureza total en React 19
   const addAccount = useCallback(
     (rawTag: string, alias?: string): { ok: boolean; error?: string } => {
       const clean = rawTag.trim().replace(/^#/, '').toUpperCase();
@@ -207,29 +228,35 @@ export const RoyaleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return { ok: false, error: 'El tag debe tener entre 3 y 15 caracteres alfanuméricos (ej. #89GULJPGL).' };
       }
       const normalized = `#${clean}`;
-      let exists = false;
+      const alreadyExists = accountsRef.current.some((a) => a.tag === normalized);
+
+      if (alreadyExists) {
+        setWorkspace((prev) => ({
+          ...prev,
+          activeAccountTag: normalized,
+        }));
+        pushToast('info', `La cuenta ${normalized} ya estaba guardada y fue seleccionada.`);
+        return { ok: true };
+      }
+
+      const nextAcc = createEmptyAccount(normalized, alias || `Cuenta ${normalized}`);
       setWorkspace((prev) => {
         if (prev.accounts.some((a) => a.tag === normalized)) {
-          exists = true;
           return { ...prev, activeAccountTag: normalized };
         }
-        const nextAcc = createEmptyAccount(normalized, alias || `Cuenta ${normalized}`);
         return {
           ...prev,
           accounts: [...prev.accounts, nextAcc],
           activeAccountTag: normalized,
         };
       });
-      if (exists) {
-        pushToast('info', `La cuenta ${normalized} ya estaba guardada y fue seleccionada.`);
-        return { ok: true };
-      }
       pushToast('exito', `Cuenta ${normalized} agregada y guardada localmente.`);
       return { ok: true };
     },
     [pushToast]
   );
 
+  // Validación previa fuera del updater para pureza total en React 19
   const updateAccount = useCallback(
     (oldTag: string, rawNewTag: string, newAlias: string): { ok: boolean; error?: string } => {
       const clean = rawNewTag.trim().replace(/^#/, '').toUpperCase();
@@ -237,10 +264,15 @@ export const RoyaleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return { ok: false, error: 'Tag inválido. Usa solo letras y números (3 a 15 caracteres).' };
       }
       const normalized = `#${clean}`;
-      let duplicateError = false;
+      const hasDuplicate =
+        normalized !== oldTag && accountsRef.current.some((a) => a.tag === normalized);
+
+      if (hasDuplicate) {
+        return { ok: false, error: `Ya existe otra cuenta con el tag ${normalized}.` };
+      }
+
       setWorkspace((prev) => {
         if (normalized !== oldTag && prev.accounts.some((a) => a.tag === normalized)) {
-          duplicateError = true;
           return prev;
         }
         const updated = prev.accounts.map((acc) => {
@@ -258,9 +290,6 @@ export const RoyaleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           activeAccountTag: prev.activeAccountTag === oldTag ? normalized : prev.activeAccountTag,
         };
       });
-      if (duplicateError) {
-        return { ok: false, error: `Ya existe otra cuenta con el tag ${normalized}.` };
-      }
       pushToast('exito', `Cuenta ${normalized} actualizada.`);
       return { ok: true };
     },
@@ -269,16 +298,16 @@ export const RoyaleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const deleteAccount = useCallback(
     (tag: string) => {
+      if (accountsRef.current.length <= 1) return;
       setWorkspace((prev) => {
-        if (prev.accounts.length <= 1) {
-          return prev;
-        }
+        if (prev.accounts.length <= 1) return prev;
         const remaining = prev.accounts.filter((a) => a.tag !== tag);
         const nextActive = prev.activeAccountTag === tag ? remaining[0].tag : prev.activeAccountTag;
         return {
           ...prev,
           accounts: remaining,
           activeAccountTag: nextActive,
+          importedFiles: prev.importedFiles.filter((f) => f.targetAccountTag !== tag),
         };
       });
       pushToast('info', `Cuenta ${tag} eliminada de tu lista local.`);
@@ -286,6 +315,7 @@ export const RoyaleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [pushToast]
   );
 
+  // Al sincronizar desde la API, limpiar overrides CSV obsoletos de esa cuenta
   const syncAccountFromApi = useCallback(
     async (tagOverride?: string) => {
       const targetTag = tagOverride || workspace.activeAccountTag;
@@ -306,7 +336,9 @@ export const RoyaleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                       currentDeck: data.currentDeck,
                       upcomingChests: data.upcomingChests,
                       battlelog: data.battlelog,
-                      hardCountersOverride: data.hardCounters.length > 0 ? data.hardCounters : acc.hardCountersOverride,
+                      // Limpiar overrides obsoletos provenientes de CSV antiguos
+                      hardCountersOverride: [],
+                      metaDeckFitCsv: [],
                     }
                   : acc
               )
@@ -320,14 +352,26 @@ export const RoyaleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   currentDeck: data.currentDeck,
                   upcomingChests: data.upcomingChests,
                   battlelog: data.battlelog,
-                  hardCountersOverride: data.hardCounters,
+                  hardCountersOverride: [],
                   metaDeckFitCsv: [],
                 },
               ];
+
+          const cleanedImports = prev.importedFiles.filter(
+            (file) =>
+              !(
+                file.targetAccountTag === targetTag &&
+                (file.kind === 'player_battlelog' ||
+                  file.kind === 'player_hard_counters' ||
+                  file.kind === 'player_meta_deck_fit')
+              )
+          );
+
           return {
             ...prev,
             accounts: nextAccounts,
             activeAccountTag: targetTag,
+            importedFiles: cleanedImports,
           };
         });
         pushToast('exito', `Datos sincronizados en vivo para ${data.profile.name} (${targetTag}).`);
@@ -358,6 +402,10 @@ export const RoyaleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setWorkspace((prev) => ({
           ...prev,
           meta: metaData,
+          // Retirar marcas CSV de Meta reemplazadas por datos en vivo
+          importedFiles: prev.importedFiles.filter(
+            (f) => f.kind !== 'meta_cards_analysis' && f.kind !== 'meta_top_decks'
+          ),
         }));
         pushToast(
           'exito',
@@ -379,6 +427,46 @@ export const RoyaleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     },
     [pushToast]
+  );
+
+  const analyzeDeckWithAi = useCallback(
+    async (
+      deck: DeckRecommendation,
+      hardCounters: HardCounterEntry[],
+      playerTrophies?: number
+    ) => {
+      const cacheKey = `${workspace.activeAccountTag}:${deck.signature}`;
+      setAnalyzingDeckKey(cacheKey);
+      try {
+        const analysis = await requestDeckAiAnalysis({
+          deckNameEs: deck.nameEs,
+          cards: deck.cards,
+          metaWinRate: deck.winrateMeta,
+          playerTrophies,
+          hardCounters: hardCounters.slice(0, 6).map((h) => ({
+            cardNameEs: h.cardNameEs,
+            lossRate: h.lossRate,
+          })),
+          matchedSynergies: deck.breakdown.matchedSynergies,
+        });
+        setDeckAnalyses((prev) => ({
+          ...prev,
+          [cacheKey]: analysis,
+        }));
+        pushToast(
+          analysis.source === 'gemini' ? 'exito' : 'info',
+          analysis.source === 'gemini'
+            ? `Análisis profundo con Gemini generado para ${deck.nameEs}.`
+            : `Análisis táctico determinista generado para ${deck.nameEs}.`
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Error al analizar el mazo.';
+        pushToast('error', msg);
+      } finally {
+        setAnalyzingDeckKey(null);
+      }
+    },
+    [workspace.activeAccountTag, pushToast]
   );
 
   const importCsvFiles = useCallback(
@@ -462,7 +550,6 @@ export const RoyaleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               targetAccountTag: assignedTag,
             };
 
-            // Reemplazar registro previo del mismo tipo + cuenta
             const filteredRecords = prev.importedFiles.filter(
               (r) => !(r.kind === payload.kind && r.targetAccountTag === assignedTag)
             );
@@ -544,6 +631,7 @@ export const RoyaleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const clearAllData = useCallback(() => {
     const fresh = createDefaultWorkspace();
     setWorkspace(fresh);
+    setDeckAnalyses({});
     setPlayerError(null);
     setMetaError(null);
     pushToast('info', 'Datos locales restablecidos a los presets iniciales.');
@@ -571,6 +659,8 @@ export const RoyaleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         playerError,
         metaError,
         toasts,
+        deckAnalyses,
+        analyzingDeckKey,
         setActiveNav,
         setDataHubOpen,
         setOptimizerStrategy,
@@ -581,6 +671,7 @@ export const RoyaleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         checkServerHealth,
         syncAccountFromApi,
         syncMetaFromApi,
+        analyzeDeckWithAi,
         importCsvFiles,
         removeImportedFile,
         clearAllData,

@@ -28,32 +28,32 @@ export const ErrorBanner: React.FC<ErrorBannerProps> = ({ error, onDismiss, onOp
   return (
     <div
       role="alert"
-      className={`rounded-xl border p-4 transition-colors ${
+      className={`rounded-xl border p-4 shadow-lg transition-colors ${
         isAuthOrIp
-          ? 'border-amber-500/35 bg-amber-950/20 text-amber-100'
-          : 'border-rose-500/35 bg-rose-950/20 text-rose-100'
+          ? 'border-amber-400/50 bg-[#271C0B]/90 text-amber-100'
+          : 'border-rose-500/50 bg-[#2A0E1B]/90 text-rose-100'
       }`}
     >
       <div className="flex items-start justify-between gap-4">
         <div className="flex items-start gap-3 min-w-0">
           <AlertTriangle
-            className={`mt-0.5 h-5 w-5 shrink-0 ${isAuthOrIp ? 'text-amber-400' : 'text-rose-400'}`}
+            className={`mt-0.5 h-5 w-5 shrink-0 ${isAuthOrIp ? 'text-amber-300' : 'text-rose-400'}`}
           />
           <div className="space-y-1.5 min-w-0">
-            <div className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+            <div className="flex flex-wrap items-center gap-2 text-sm font-bold">
               <span>{error.message}</span>
               {error.status > 0 && (
-                <span className="font-mono text-xs text-slate-400 tabular-nums">HTTP {error.status}</span>
+                <span className="font-mono text-xs text-slate-300/80 tabular-nums">HTTP {error.status}</span>
               )}
             </div>
-            <p className="text-sm text-slate-300 leading-relaxed">{error.hint}</p>
+            <p className="text-xs sm:text-sm text-slate-200/90 leading-relaxed">{error.hint}</p>
 
-            <div className="flex flex-wrap items-center gap-3 pt-1">
+            <div className="flex flex-wrap items-center gap-2.5 pt-1">
               {error.outboundIp && (
                 <button
                   type="button"
                   onClick={handleCopyIp}
-                  className="inline-flex items-center gap-2 rounded-lg border border-amber-500/40 bg-slate-900/80 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="btn-royal-slate inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs text-amber-200 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <span className="font-mono tabular-nums">IP saliente: {error.outboundIp}</span>
                   {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
@@ -64,7 +64,7 @@ export const ErrorBanner: React.FC<ErrorBannerProps> = ({ error, onDismiss, onOp
                 <button
                   type="button"
                   onClick={onOpenCsvHub}
-                  className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-cyan-500/50 hover:text-cyan-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="btn-royal-blue inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Upload className="h-3.5 w-3.5" />
                   <span>Usar archivos CSV offline</span>
@@ -79,7 +79,7 @@ export const ErrorBanner: React.FC<ErrorBannerProps> = ({ error, onDismiss, onOp
             type="button"
             onClick={onDismiss}
             aria-label="Cerrar aviso"
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800/80 hover:text-slate-100 transition-colors cursor-pointer shrink-0"
+            className="rounded-lg p-1.5 text-slate-300 hover:bg-black/30 hover:text-white transition-colors cursor-pointer shrink-0"
           >
             <X className="h-4 w-4" />
           </button>

@@ -16,7 +16,7 @@ const TIER_ORDER: Record<MergeTacticsUnit['tier'], number> = {
 };
 
 const TIER_TEXT_COLOR: Record<MergeTacticsUnit['tier'], string> = {
-  S: 'text-amber-400',
+  S: 'text-amber-300',
   A: 'text-cyan-300',
   B: 'text-emerald-300',
   C: 'text-slate-400',
@@ -92,16 +92,16 @@ export const MergeTacticsPage: React.FC = () => {
     <div className="space-y-8">
       <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-50">
+          <h1 className="royal-heading text-2xl sm:text-3xl font-extrabold text-slate-50">
             Merge Tactics
           </h1>
-          <p className="mt-1 text-sm text-slate-400">
+          <p className="mt-1 text-sm text-sky-200/75">
             Tabla táctica interactiva filtrable por Tier (S, A, B, C), Rasgo 1 / Rasgo 2 y coste de elixir.
           </p>
         </div>
 
         {mergeTactics.length > 0 && (
-          <div className="font-mono text-xs text-slate-400 tabular-nums">
+          <div className="font-mono text-xs text-amber-200/85 tabular-nums">
             Mostrando {filteredUnits.length} de {mergeTactics.length} unidades
           </div>
         )}
@@ -118,18 +118,17 @@ export const MergeTacticsPage: React.FC = () => {
       ) : (
         <section className="space-y-4">
           {/* Barra de filtros interactivos */}
-          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-800/90 bg-[#101726] p-4">
-            {/* Filtro Tier */}
-            <div className="flex items-center gap-1 rounded-lg border border-slate-800 bg-[#0B111E] p-0.5">
+          <div className="royal-panel flex flex-wrap items-center gap-3 p-4">
+            <div className="flex items-center gap-1 rounded-lg border border-[#264785] bg-[#08152E] p-0.5">
               {(['Todos', 'S', 'A', 'B', 'C'] as const).map((tier) => (
                 <button
                   key={tier}
                   type="button"
                   onClick={() => setTierFilter(tier)}
-                  className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`rounded-md px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     tierFilter === tier
-                      ? 'bg-amber-500 text-slate-950'
-                      : 'text-slate-400 hover:text-slate-100'
+                      ? 'bg-gradient-to-b from-[#FFE066] to-[#D9820B] text-[#1C1203]'
+                      : 'text-slate-300 hover:text-white'
                   }`}
                 >
                   {tier === 'Todos' ? 'Todos' : `Tier ${tier}`}
@@ -137,12 +136,11 @@ export const MergeTacticsPage: React.FC = () => {
               ))}
             </div>
 
-            {/* Filtro Rasgo 1 / Rasgo 2 */}
             <select
               aria-label="Filtrar por rasgo"
               value={rasgoFilter}
               onChange={(e) => setRasgoFilter(e.target.value)}
-              className="rounded-lg border border-slate-800 bg-[#0B111E] px-3 py-1.5 text-xs text-slate-200 focus:border-cyan-500 focus:outline-none"
+              className="rounded-lg border border-[#264785] bg-[#08152E] px-3 py-1.5 text-xs font-medium text-slate-100 focus:border-amber-400 focus:outline-none"
             >
               <option value="Todos">Rasgo 1 / Rasgo 2: Todos</option>
               {uniqueRasgos.map((rasgo) => (
@@ -152,12 +150,11 @@ export const MergeTacticsPage: React.FC = () => {
               ))}
             </select>
 
-            {/* Filtro Coste Elixir */}
             <select
               aria-label="Filtrar por coste de elixir"
               value={elixirFilter}
               onChange={(e) => setElixirFilter(e.target.value)}
-              className="rounded-lg border border-slate-800 bg-[#0B111E] px-3 py-1.5 text-xs text-slate-200 focus:border-cyan-500 focus:outline-none"
+              className="rounded-lg border border-[#264785] bg-[#08152E] px-3 py-1.5 text-xs font-medium text-slate-100 focus:border-amber-400 focus:outline-none"
             >
               <option value="Todos">Elixir: Todos</option>
               {uniqueElixirs.map((cost) => (
@@ -167,108 +164,107 @@ export const MergeTacticsPage: React.FC = () => {
               ))}
             </select>
 
-            {/* Búsqueda */}
             <div className="relative flex-1 min-w-[200px]">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-sky-300/60" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Buscar unidad, rasgo o nota táctica..."
-                className="w-full rounded-lg border border-slate-800 bg-[#0B111E] pl-8 pr-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none"
+                className="w-full rounded-lg border border-[#264785] bg-[#08152E] pl-8 pr-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-400 focus:border-amber-400 focus:outline-none"
               />
             </div>
           </div>
 
           {/* Tabla de alta densidad */}
-          <div className="overflow-x-auto rounded-xl border border-slate-800/90 bg-[#101726]">
+          <div className="royal-panel overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-800 bg-[#0D1422] text-slate-400">
+              <thead className="border-b border-[#22417A]/80 bg-[#08152E] text-sky-200/75">
                 <tr>
-                  <th className="px-4 py-3 font-medium">
+                  <th className="px-4 py-3 font-semibold">
                     <button
                       type="button"
                       onClick={() => toggleSort('tier')}
-                      className="inline-flex items-center gap-1 hover:text-slate-100 cursor-pointer whitespace-nowrap"
+                      className="inline-flex items-center gap-1 hover:text-amber-300 cursor-pointer whitespace-nowrap"
                     >
                       <span>Tier</span>
                       <ArrowUpDown className="h-3 w-3" />
                     </button>
                   </th>
-                  <th className="px-4 py-3 font-medium">
+                  <th className="px-4 py-3 font-semibold">
                     <button
                       type="button"
                       onClick={() => toggleSort('nameEs')}
-                      className="inline-flex items-center gap-1 hover:text-slate-100 cursor-pointer whitespace-nowrap"
+                      className="inline-flex items-center gap-1 hover:text-amber-300 cursor-pointer whitespace-nowrap"
                     >
                       <span>Unidad</span>
                       <ArrowUpDown className="h-3 w-3" />
                     </button>
                   </th>
-                  <th className="px-4 py-3 font-medium">Rasgo 1</th>
-                  <th className="px-4 py-3 font-medium">Rasgo 2</th>
-                  <th className="px-4 py-3 font-medium text-right">
+                  <th className="px-4 py-3 font-semibold">Rasgo 1</th>
+                  <th className="px-4 py-3 font-semibold">Rasgo 2</th>
+                  <th className="px-4 py-3 font-semibold text-right">
                     <button
                       type="button"
                       onClick={() => toggleSort('costeElixir')}
-                      className="inline-flex items-center gap-1 hover:text-slate-100 cursor-pointer whitespace-nowrap"
+                      className="inline-flex items-center gap-1 hover:text-amber-300 cursor-pointer whitespace-nowrap"
                     >
                       <span>Elixir</span>
                       <ArrowUpDown className="h-3 w-3" />
                     </button>
                   </th>
-                  <th className="px-4 py-3 font-medium text-right">
+                  <th className="px-4 py-3 font-semibold text-right">
                     <button
                       type="button"
                       onClick={() => toggleSort('winRate')}
-                      className="inline-flex items-center gap-1 hover:text-slate-100 cursor-pointer whitespace-nowrap"
+                      className="inline-flex items-center gap-1 hover:text-amber-300 cursor-pointer whitespace-nowrap"
                     >
                       <span>Winrate %</span>
                       <ArrowUpDown className="h-3 w-3" />
                     </button>
                   </th>
-                  <th className="px-4 py-3 font-medium text-right">
+                  <th className="px-4 py-3 font-semibold text-right">
                     <button
                       type="button"
                       onClick={() => toggleSort('pickRate')}
-                      className="inline-flex items-center gap-1 hover:text-slate-100 cursor-pointer whitespace-nowrap"
+                      className="inline-flex items-center gap-1 hover:text-amber-300 cursor-pointer whitespace-nowrap"
                     >
                       <span>Uso %</span>
                       <ArrowUpDown className="h-3 w-3" />
                     </button>
                   </th>
-                  <th className="px-4 py-3 font-medium">Notas Estratégicas</th>
+                  <th className="px-4 py-3 font-semibold">Notas Estratégicas</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/70">
+              <tbody className="divide-y divide-[#1D386B]/70">
                 {filteredUnits.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
+                    <td colSpan={8} className="px-4 py-8 text-center text-sky-200/70">
                       Ninguna unidad coincide con los filtros seleccionados.
                     </td>
                   </tr>
                 ) : (
                   filteredUnits.map((unit) => (
-                    <tr key={unit.id} className="hover:bg-slate-800/35 transition-colors">
-                      <td className={`px-4 py-3 font-mono font-bold ${TIER_TEXT_COLOR[unit.tier]}`}>
+                    <tr key={unit.id} className="hover:bg-[#152B54]/60 transition-colors">
+                      <td className={`px-4 py-3 font-mono text-sm font-extrabold ${TIER_TEXT_COLOR[unit.tier]}`}>
                         {unit.tier}
                       </td>
                       <td className="px-4 py-3">
-                        <div className="font-semibold text-slate-100">{unit.nameEs}</div>
-                        {unit.roleEs && <div className="text-[11px] text-slate-500">{unit.roleEs}</div>}
+                        <div className="font-display font-bold text-slate-100">{unit.nameEs}</div>
+                        {unit.roleEs && <div className="text-[11px] text-sky-200/60">{unit.roleEs}</div>}
                       </td>
-                      <td className="px-4 py-3 text-slate-200">{unit.rasgo1}</td>
-                      <td className="px-4 py-3 text-slate-300">{unit.rasgo2}</td>
-                      <td className="px-4 py-3 text-right font-mono text-fuchsia-300 tabular-nums">
+                      <td className="px-4 py-3 font-medium text-slate-100">{unit.rasgo1}</td>
+                      <td className="px-4 py-3 text-sky-200/80">{unit.rasgo2}</td>
+                      <td className="px-4 py-3 text-right font-mono font-bold text-fuchsia-300 tabular-nums">
                         {unit.costeElixir}
                       </td>
-                      <td className="px-4 py-3 text-right font-mono text-emerald-400 tabular-nums">
+                      <td className="px-4 py-3 text-right font-mono font-bold text-emerald-400 tabular-nums">
                         {typeof unit.winRate === 'number' ? `${unit.winRate.toFixed(1)}%` : '—'}
                       </td>
-                      <td className="px-4 py-3 text-right font-mono text-cyan-300 tabular-nums">
+                      <td className="px-4 py-3 text-right font-mono text-sky-300 tabular-nums">
                         {typeof unit.pickRate === 'number' ? `${unit.pickRate.toFixed(1)}%` : '—'}
                       </td>
-                      <td className="px-4 py-3 text-slate-400 max-w-xs">
+                      <td className="px-4 py-3 text-slate-300 max-w-xs">
                         {unit.notesEs || '—'}
                       </td>
                     </tr>

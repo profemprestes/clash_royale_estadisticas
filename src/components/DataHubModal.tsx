@@ -1,6 +1,7 @@
 // ./src/components/DataHubModal.tsx
 import React, { useRef, useState } from 'react';
 import {
+  Brain,
   Check,
   Copy,
   FileSpreadsheet,
@@ -79,19 +80,19 @@ export const DataHubModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#020816]/85 p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="data-hub-title"
     >
-      <div className="relative flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-slate-800 bg-[#0E1524] shadow-2xl">
+      <div className="royal-panel relative flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between gap-4 border-b border-slate-800 px-6 py-4">
+        <div className="flex items-center justify-between gap-4 border-b border-[#22417A]/80 bg-[#0A1834] px-6 py-4">
           <div>
-            <h2 id="data-hub-title" className="text-lg font-bold text-slate-50">
+            <h2 id="data-hub-title" className="royal-heading text-lg font-extrabold text-amber-300">
               Centro de Datos Híbrido (API en Vivo y CSV Offline)
             </h2>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-sky-200/70">
               Verifica la IP pública del servidor para Clash Royale API o carga tus archivos CSV de Google Colab.
             </p>
           </div>
@@ -99,7 +100,7 @@ export const DataHubModal: React.FC = () => {
             type="button"
             onClick={() => setDataHubOpen(false)}
             aria-label="Cerrar centro de datos"
-            className="rounded-lg p-2 text-slate-400 hover:bg-slate-800 hover:text-slate-100 transition-colors cursor-pointer"
+            className="rounded-lg p-2 text-slate-300 hover:bg-[#162D5B] hover:text-white transition-colors cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
@@ -107,61 +108,76 @@ export const DataHubModal: React.FC = () => {
 
         {/* Body */}
         <div className="overflow-y-auto px-6 py-5 space-y-6">
-          {/* 1. API Health & IP Whitelisting */}
+          {/* 1. API Health, IP Whitelisting & Gemini Status */}
           <section className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-                <Globe className="h-4 w-4 text-cyan-400" />
-                <span>Conexión API Oficial de Clash Royale</span>
+              <div className="flex items-center gap-2 text-sm font-bold text-slate-100">
+                <Globe className="h-4 w-4 text-amber-400" />
+                <span>Estado del Servidor e IP Whitelisting</span>
               </div>
               <button
                 type="button"
                 onClick={() => void checkServerHealth()}
                 disabled={loadingHealth}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-600 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="btn-royal-slate inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${loadingHealth ? 'animate-spin' : ''}`} />
                 <span>Actualizar IP</span>
               </button>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 rounded-lg border border-slate-800/90 bg-[#121B2E] p-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 royal-surface p-4">
               <div className="space-y-1">
-                <div className="text-xs text-slate-400">IP pública saliente del servidor (IP Whitelisting)</div>
+                <div className="text-[11px] font-medium text-sky-200/70">IP pública saliente</div>
                 <div className="flex items-center gap-2">
-                  <span className="font-mono text-sm font-semibold text-amber-300 tabular-nums">
+                  <span className="font-mono text-sm font-bold text-amber-300 tabular-nums">
                     {loadingHealth ? 'Consultando...' : health?.outboundIp || 'No disponible'}
                   </span>
                   {health?.outboundIp && (
                     <button
                       type="button"
                       onClick={handleCopyIp}
-                      className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-300 hover:text-white transition-colors cursor-pointer"
+                      className="btn-royal-slate inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] cursor-pointer"
                     >
-                      {copiedIp ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                      {copiedIp ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
                       <span>{copiedIp ? 'Copiada' : 'Copiar'}</span>
                     </button>
                   )}
                 </div>
-                <p className="text-xs text-slate-500">
-                  Agrega esta IP en <span className="font-mono text-slate-300">developer.clashroyale.com</span>.
+                <p className="text-[11px] text-slate-400">
+                  Autorízala en <span className="font-mono text-slate-200">developer.clashroyale.com</span>.
                 </p>
               </div>
 
-              <div className="space-y-1 border-t border-slate-800/80 pt-3 sm:border-t-0 sm:border-l sm:pl-4 sm:pt-0">
-                <div className="text-xs text-slate-400">Estado de clave en el servidor</div>
-                <div className="flex items-center gap-2 text-sm font-semibold">
+              <div className="space-y-1 border-t border-[#1E3A6D]/70 pt-3 sm:border-t-0 sm:border-l sm:pl-4 sm:pt-0">
+                <div className="text-[11px] font-medium text-sky-200/70">API Oficial Clash Royale</div>
+                <div className="flex items-center gap-1.5 text-xs font-bold">
                   <ShieldCheck
-                    className={`h-4 w-4 ${health?.apiKeyConfigured ? 'text-emerald-400' : 'text-amber-400'}`}
+                    className={`h-4 w-4 shrink-0 ${health?.apiKeyConfigured ? 'text-emerald-400' : 'text-amber-400'}`}
                   />
                   <span className={health?.apiKeyConfigured ? 'text-emerald-300' : 'text-amber-300'}>
-                    {health?.apiKeyConfigured
-                      ? 'CLASH_ROYALE_API_KEY detectada'
-                      : 'CLASH_ROYALE_API_KEY pendiente en servidor'}
+                    {health?.apiKeyConfigured ? 'Clave configurada' : 'Clave pendiente'}
                   </span>
                 </div>
-                <p className="text-xs text-slate-500 truncate" title={health?.baseUrl}>
-                  Endpoint: <span className="font-mono text-slate-400">{health?.baseUrl || 'https://api.clashroyale.com/v1'}</span>
+                <p className="text-[11px] text-slate-400 truncate" title={health?.baseUrl}>
+                  {health?.baseUrl || 'https://api.clashroyale.com/v1'}
+                </p>
+              </div>
+
+              <div className="space-y-1 border-t border-[#1E3A6D]/70 pt-3 sm:border-t-0 sm:border-l sm:pl-4 sm:pt-0">
+                <div className="text-[11px] font-medium text-sky-200/70">Motor IA Gemini</div>
+                <div className="flex items-center gap-1.5 text-xs font-bold">
+                  <Brain
+                    className={`h-4 w-4 shrink-0 ${health?.geminiConfigured ? 'text-fuchsia-300' : 'text-sky-300'}`}
+                  />
+                  <span className={health?.geminiConfigured ? 'text-fuchsia-200' : 'text-sky-200'}>
+                    {health?.geminiConfigured ? 'Gemini activo' : 'Respaldo determinista'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  {health?.geminiConfigured
+                    ? 'Análisis profundo JSON en servidor'
+                    : 'Degradación elegante automática'}
                 </p>
               </div>
             </div>
@@ -171,7 +187,7 @@ export const DataHubModal: React.FC = () => {
                 type="button"
                 onClick={() => void syncAccountFromApi(activeAccountTag)}
                 disabled={loadingPlayerTag !== null}
-                className="inline-flex items-center gap-2 rounded-lg bg-amber-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="btn-royal-gold inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${loadingPlayerTag ? 'animate-spin' : ''}`} />
                 <span>Sincronizar cuenta {activeAccountTag}</span>
@@ -181,7 +197,7 @@ export const DataHubModal: React.FC = () => {
                 type="button"
                 onClick={() => void syncMetaFromApi('global')}
                 disabled={loadingMeta}
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-semibold text-slate-100 hover:border-cyan-500/60 hover:text-cyan-200 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="btn-royal-blue inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${loadingMeta ? 'animate-spin' : ''}`} />
                 <span>Sincronizar Meta Global</span>
@@ -190,22 +206,22 @@ export const DataHubModal: React.FC = () => {
           </section>
 
           {/* 2. CSV Importer */}
-          <section className="space-y-3 border-t border-slate-800/80 pt-5">
+          <section className="space-y-3 border-t border-[#1E3A6D]/75 pt-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+              <div className="flex items-center gap-2 text-sm font-bold text-slate-100">
                 <FileSpreadsheet className="h-4 w-4 text-amber-400" />
                 <span>Modo Offline — Importar CSV de Google Colab</span>
               </div>
 
               <div className="flex items-center gap-2 text-xs">
-                <label htmlFor="csv-target-account" className="text-slate-400 whitespace-nowrap">
-                  Cuenta destino para CSV de jugador:
+                <label htmlFor="csv-target-account" className="text-sky-200/75 whitespace-nowrap">
+                  Cuenta destino:
                 </label>
                 <select
                   id="csv-target-account"
                   value={targetTag}
                   onChange={(e) => setTargetTag(e.target.value)}
-                  className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-cyan-500 focus:outline-none"
+                  className="rounded-lg border border-[#2B4E8E] bg-[#08152E] px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
                 >
                   {accounts.map((acc) => (
                     <option key={acc.tag} value={acc.tag}>
@@ -226,22 +242,22 @@ export const DataHubModal: React.FC = () => {
               onClick={() => fileInputRef.current?.click()}
               className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-8 text-center transition-colors ${
                 isDragging
-                  ? 'border-cyan-400 bg-cyan-950/20'
-                  : 'border-slate-700/90 bg-[#101829] hover:border-amber-500/60'
+                  ? 'border-amber-400 bg-amber-500/10'
+                  : 'border-[#2E5499] bg-[#08152E]/85 hover:border-amber-400/70'
               }`}
             >
               <Upload className="h-7 w-7 text-amber-400 mb-2.5" />
-              <p className="text-sm font-semibold text-slate-100">
+              <p className="text-sm font-bold text-slate-100">
                 Arrastra aquí uno o varios archivos .csv o haz clic para seleccionarlos
               </p>
-              <p className="mt-1.5 max-w-xl text-xs text-slate-400 leading-relaxed">
-                Detección automática y traducción EN → ES para{' '}
-                <span className="font-mono text-slate-300">meta_cards_analysis.csv</span>,{' '}
-                <span className="font-mono text-slate-300">meta_top_decks.csv</span>,{' '}
-                <span className="font-mono text-slate-300">player_*_battlelog.csv</span>,{' '}
-                <span className="font-mono text-slate-300">player_*_hard_counters.csv</span>,{' '}
-                <span className="font-mono text-slate-300">player_*_meta_deck_fit.csv</span> y{' '}
-                <span className="font-mono text-slate-300">merge_tactics_strategy_summary.csv</span>.
+              <p className="mt-1.5 max-w-xl text-xs text-sky-200/70 leading-relaxed">
+                Autodetección precisa y traducción EN → ES para{' '}
+                <span className="font-mono text-amber-200">meta_cards_analysis.csv</span>,{' '}
+                <span className="font-mono text-amber-200">meta_top_decks.csv</span>,{' '}
+                <span className="font-mono text-amber-200">player_*_battlelog.csv</span>,{' '}
+                <span className="font-mono text-amber-200">player_*_hard_counters.csv</span>,{' '}
+                <span className="font-mono text-amber-200">player_*_meta_deck_fit.csv</span> y{' '}
+                <span className="font-mono text-amber-200">merge_tactics_strategy_summary.csv</span>.
               </p>
               <input
                 ref={fileInputRef}
@@ -257,24 +273,23 @@ export const DataHubModal: React.FC = () => {
             </div>
 
             {importErrors.length > 0 && (
-              <div className="rounded-lg border border-rose-500/35 bg-rose-950/25 p-3 text-xs text-rose-200 space-y-1">
+              <div className="rounded-lg border border-rose-500/45 bg-rose-950/35 p-3 text-xs text-rose-200 space-y-1">
                 {importErrors.map((err, i) => (
                   <div key={i}>{err}</div>
                 ))}
               </div>
             )}
 
-            {/* Loaded CSV files list */}
             {importedFiles.length > 0 && (
               <div className="space-y-2 pt-1">
-                <div className="text-xs font-medium text-slate-400">
+                <div className="text-xs font-semibold text-sky-200/75">
                   Archivos cargados localmente ({importedFiles.length})
                 </div>
-                <div className="divide-y divide-slate-800/80 rounded-lg border border-slate-800/90 bg-[#111929]">
+                <div className="divide-y divide-[#1D386B]/75 royal-surface overflow-hidden">
                   {importedFiles.map((file) => (
                     <div key={file.id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs">
                       <div className="min-w-0">
-                        <div className="truncate font-mono font-medium text-slate-100">{file.fileName}</div>
+                        <div className="truncate font-mono font-semibold text-slate-100">{file.fileName}</div>
                         <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-slate-400">
                           <span>{CSV_KIND_LABELS[file.kind]}</span>
                           <span aria-hidden="true">·</span>
@@ -282,7 +297,7 @@ export const DataHubModal: React.FC = () => {
                           {file.targetAccountTag && (
                             <>
                               <span aria-hidden="true">·</span>
-                              <span className="font-mono text-cyan-300">{file.targetAccountTag}</span>
+                              <span className="font-mono text-amber-300">{file.targetAccountTag}</span>
                             </>
                           )}
                         </div>
@@ -291,7 +306,7 @@ export const DataHubModal: React.FC = () => {
                         type="button"
                         onClick={() => removeImportedFile(file.id)}
                         aria-label={`Eliminar ${file.fileName}`}
-                        className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-rose-400 transition-colors cursor-pointer shrink-0"
+                        className="rounded-md p-1.5 text-slate-400 hover:bg-[#17305C] hover:text-rose-400 transition-colors cursor-pointer shrink-0"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>
@@ -304,7 +319,7 @@ export const DataHubModal: React.FC = () => {
         </div>
 
         {/* Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 bg-[#0B111E] px-6 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#22417A]/80 bg-[#08152E] px-6 py-3.5">
           {!confirmClear ? (
             <button
               type="button"
@@ -315,21 +330,21 @@ export const DataHubModal: React.FC = () => {
             </button>
           ) : (
             <div className="flex items-center gap-2 text-xs">
-              <span className="text-rose-300">¿Borrar datos guardados?</span>
+              <span className="text-rose-300 font-semibold">¿Borrar datos guardados?</span>
               <button
                 type="button"
                 onClick={() => {
                   clearAllData();
                   setConfirmClear(false);
                 }}
-                className="rounded-md bg-rose-600 px-2.5 py-1 font-semibold text-white hover:bg-rose-500 cursor-pointer"
+                className="rounded-md bg-rose-600 px-2.5 py-1 font-bold text-white hover:bg-rose-500 cursor-pointer"
               >
                 Confirmar
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmClear(false)}
-                className="rounded-md border border-slate-700 px-2.5 py-1 text-slate-300 hover:text-white cursor-pointer"
+                className="btn-royal-slate rounded-md px-2.5 py-1 cursor-pointer"
               >
                 Cancelar
               </button>
@@ -339,7 +354,7 @@ export const DataHubModal: React.FC = () => {
           <button
             type="button"
             onClick={() => setDataHubOpen(false)}
-            className="rounded-lg bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-100 hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="btn-royal-slate rounded-lg px-4 py-2 text-xs whitespace-nowrap shrink-0 cursor-pointer"
           >
             Listo
           </button>

@@ -1,5 +1,6 @@
 // ./server.ts
 import 'dotenv/config';
+import { GoogleGenAI } from '@google/genai';
 import express, { type Request, type Response } from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -12,10 +13,19 @@ import {
   translateGameMode,
   translateRarity,
 } from './src/lib/card-translations.ts';
-import { computeHardCountersFromBattles } from './src/lib/deck-optimizer.ts';
+import {
+  computeDeckUpgradeRoadmap,
+  computeHardCountersFromBattles,
+  detectStructuralFlaws,
+  evaluateDeckComposition,
+  generateTacticalGuide,
+} from './src/lib/deck-optimizer.ts';
 import type {
+  AiDeckAnalysis,
   BattleRecord,
   CardSynergyPair,
+  DeckMatchupEntry,
+  DeckRecommendationCard,
   MetaCardStat,
   MetaDeck,
   PlayerCard,
@@ -27,6 +37,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const DEFAULT_CLASH_BASE_URL = 'https://api.clashroyale.com/v1';
+const GEMINI_TACTICAL_MODEL = 'gemini-helium';
 
 const LOCATION_LABELS: Record<string, string> = {
   global: 'Global',
@@ -38,6 +49,105 @@ const LOCATION_LABELS: Record<string, string> = {
   '57000038': 'Brasil',
   '57000056': 'Chile',
   '57000181': 'Perú',
+};
+
+function getGeminiApiKey(): string {
+  const key = (process.env.GEMINI_API_KEY || '').trim();
+  if (!key || key === 'MY_GEMINI_API_KEY') return '';
+  return key;
+}
+
+let cachedGeminiClient: GoogleGenAI | null = null;
+let cachedGeminiKey = '';
+
+function getGeminiClient(): GoogleGenAI | null {
+  const key = getGeminiApiKey();
+  if (!key) return null;
+  if (!cachedGeminiClient || cachedGeminiKey !== key) {
+    cachedGeminiClient = new GoogleGenAI({
+      apiKey: key,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+    cachedGeminiKey = key;
+  }
+  return cachedGeminiClient;
+}
+
+const CLASH_COACH_SYSTEM_INSTRUCTION = `Eres un entrenador profesional de Clash Royale (nivel CRL, Top 1000 Camino de Leyendas y Grandes Desafíos).
+Responde SIEMPRE en ESPAÑOL natural, técnico y accionable. Usa exclusivamente nombres oficiales de cartas de Clash Royale en español (Caballero, Montapuercos, El Tronco, Flechas, Descarga, Lanzafuegos, Megacaballero, Torre Tesla, etc.).
+Domina y aplica terminología competitiva real: control de elixir, rotación de 4 cartas, ventaja de elixir, activación de Torre del Rey, presión en doble línea (split-lane), timing de evoluciones, predicción de hechizos, gestión de 1x vs 2x Elixir y cierre en Muerte Súbita.
+Sé directo, concreto y específico para las 8 cartas exactas recibidas. Nunca inventes cartas que no existan en el mazo analizado.
+Devuelve estrictamente JSON válido ajustado al esquema solicitado.`;
+
+const DECK_ANALYSIS_JSON_SCHEMA = {
+  type: 'object',
+  properties: {
+    archetypeEs: { type: 'string', description: 'Nombre del arquetipo competitivo en español.' },
+    headlineVerdictEs: { type: 'string', description: 'Diagnóstico ejecutivo en 1-2 frases sobre la viabilidad real del mazo.' },
+    strengthsEs: {
+      type: 'array',
+      items: { type: 'string' },
+      description: '3 a 4 fortalezas tácticas concretas del mazo.',
+    },
+    weaknessesEs: {
+      type: 'array',
+      items: { type: 'string' },
+      description: '2 a 4 debilidades estructurales o riesgos de nivel.',
+    },
+    gameplan: {
+      type: 'object',
+      properties: {
+        apertura1x: { type: 'string', description: 'Plan detallado en 1x Elixir (primeros 2 minutos).' },
+        defensaContraataque: { type: 'string', description: 'Cómo defender eficiente y convertir tropas en contraataque.' },
+        dobleElixirMuerteSubita: { type: 'string', description: 'Plan de presión en 2x Elixir y cierre en Muerte Súbita.' },
+      },
+      required: ['apertura1x', 'defensaContraataque', 'dobleElixirMuerteSubita'],
+    },
+    matchups: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          archetypeEs: { type: 'string' },
+          keyCardsEs: { type: 'array', items: { type: 'string' } },
+          verdict: { type: 'string', enum: ['Favorable', 'Equilibrado', 'Desfavorable'] },
+          tipEs: { type: 'string' },
+        },
+        required: ['archetypeEs', 'keyCardsEs', 'verdict', 'tipEs'],
+      },
+      description: '4 enfrentamientos clave (al menos 2 favorables y 2 desfavorables o exigentes).',
+    },
+    upgradePriorities: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          cardNameEs: { type: 'string' },
+          currentLevel: { type: 'integer' },
+          maxLevel: { type: 'integer' },
+          priority: { type: 'string', enum: ['Alta', 'Media', 'Baja'] },
+          roiScore: { type: 'integer' },
+          reasonEs: { type: 'string' },
+        },
+        required: ['cardNameEs', 'currentLevel', 'maxLevel', 'priority', 'roiScore', 'reasonEs'],
+      },
+      description: 'Top 3-4 cartas prioritarias para subir de nivel primero con justificación competitiva.',
+    },
+    elixirDisciplineTipEs: {
+      type: 'string',
+      description: 'Consejo específico sobre el ciclo de 4 cartas y control de elixir del mazo.',
+    },
+  },
+  required: [
+    'archetypeEs',
+    'headlineVerdictEs',
+    'strengthsEs',
+    'weaknessesEs',
+    'gameplan',
+    'matchups',
+    'upgradePriorities',
+    'elixirDisciplineTipEs',
+  ],
 };
 
 function isBlockedHost(hostname: string): boolean {
@@ -283,6 +393,139 @@ function buildDeckArchetypeName(cardNamesEs: string[]): string {
   return `${cardNamesEs[0] || 'Mazo'} · ${cardNamesEs[1] || 'Control'}`;
 }
 
+/**
+ * Analizador táctico determinista de respaldo (cuando GEMINI_API_KEY no está configurada o hay fallo de red).
+ */
+function buildDeterministicDeckAnalysis(params: {
+  deckNameEs: string;
+  cards: DeckRecommendationCard[];
+  metaWinRate?: number;
+  fallbackNotice: string;
+}): AiDeckAnalysis {
+  const { deckNameEs, cards, metaWinRate, fallbackNotice } = params;
+  const avgElixir = Number((cards.reduce((s, c) => s + c.elixir, 0) / Math.max(1, cards.length)).toFixed(1));
+  const breakdown = evaluateDeckComposition(cards);
+  const flaws = detectStructuralFlaws(cards);
+  const guide = generateTacticalGuide(cards, avgElixir);
+  const roadmap = computeDeckUpgradeRoadmap(cards);
+
+  const winCons = cards.filter((c) => c.roles.includes('win_condition'));
+  const bigSpells = cards.filter((c) => c.roles.includes('spell_big'));
+  const smallSpells = cards.filter((c) => c.roles.includes('spell_small'));
+  const airUnits = cards.filter((c) => c.roles.includes('air_defense'));
+  const buildings = cards.filter((c) => c.category === 'Estructura');
+  const tanks = cards.filter((c) => c.roles.includes('tank') || c.roles.includes('mini_tank'));
+  const evolved = cards.filter((c) => c.evolutionLevel > 0);
+
+  const strengthsEs: string[] = [];
+  if (breakdown.matchedSynergies.length > 0) {
+    strengthsEs.push(`Sinergias probadas en competitivo: ${breakdown.matchedSynergies.join(', ')}.`);
+  }
+  if (winCons.length > 0) {
+    strengthsEs.push(
+      `Condición de victoria fiable con ${winCons.map((w) => w.nameEs).join(' y ')} respaldada por ciclo de 4 cartas de ${breakdown.fourCardCycleCost} elixir.`
+    );
+  }
+  if (smallSpells.length > 0 && bigSpells.length > 0) {
+    strengthsEs.push(
+      `Doble cobertura de hechizos (${smallSpells[0].nameEs} + ${bigSpells[0].nameEs}) para limpiar hordas y cerrar torres en Muerte Súbita.`
+    );
+  }
+  if (evolved.length > 0) {
+    strengthsEs.push(`Ventaja de evolución activa en ${evolved.map((e) => e.nameEs).join(', ')}, clave para girar defensas en 2x Elixir.`);
+  }
+  if (strengthsEs.length < 3) {
+    strengthsEs.push(`Equilibrio sólido de curva (${avgElixir} elixir) con cobertura táctica puntuada en ${breakdown.coverageScore}/100.`);
+  }
+
+  const weaknessesEs: string[] = flaws.map((f) => `${f.title}: ${f.detail}`);
+  if (weaknessesEs.length === 0) {
+    if (buildings.length === 0) {
+      weaknessesEs.push('Sin estructura defensiva: exige posicionamiento preciso de tropas para desviar Montapuercos o Globo Bombástico.');
+    }
+    if (avgElixir >= 3.8) {
+      weaknessesEs.push('Ciclo exigente en 1x Elixir: un sobrecompromiso temprano puede dejar la torre expuesta al puente contrario.');
+    }
+    if (weaknessesEs.length === 0) {
+      weaknessesEs.push('Sin fallos graves de composición; el principal factor limitante será la disciplina de ciclo y niveles en partidas cerradas.');
+    }
+  }
+
+  const matchups: DeckMatchupEntry[] = [
+    {
+      archetypeEs: 'Ciclo Rápido de Montapuercos',
+      keyCardsEs: ['Montapuercos', 'Lanzafuegos', 'Terremoto'],
+      verdict: buildings.length > 0 || breakdown.fourCardCycleCost <= 10 ? 'Favorable' : 'Equilibrado',
+      tipEs: buildings.length > 0
+        ? `Rota ${buildings[0].nameEs} al mismo ritmo que su Montapuercos y cambia la colocación alta/baja para esquivar Terremoto.`
+        : `Guarda ${tanks[0]?.nameEs || 'tu defensa principal'} exclusivamente para frenar Montapuercos y castiga el contraataque inmediato.`,
+    },
+    {
+      archetypeEs: 'Señuelo de Hechizos (Log Bait)',
+      keyCardsEs: ['Barril de Duendes', 'Princesa', 'Pandilla de Duendes'],
+      verdict: smallSpells.length > 0 ? 'Favorable' : 'Desfavorable',
+      tipEs: smallSpells.length > 0
+        ? `Reserva ${smallSpells[0].nameEs} exclusivamente para Barril de Duendes y resuelve Princesa en el puente con tropas baratas.`
+        : 'Al no llevar hechizo pequeño dedicado, exige timing perfecto de tropas sobre la torre para minimizar daño del Barril.',
+    },
+    {
+      archetypeEs: 'Beatdown Aéreo (Sabueso + Globo)',
+      keyCardsEs: ['Sabueso de Lava', 'Globo Bombástico', 'Dragones Esqueleto'],
+      verdict: airUnits.length >= 2 ? 'Equilibrado' : 'Desfavorable',
+      tipEs: airUnits.length >= 2
+        ? `Separa ${airUnits[0].nameEs} y ${airUnits[1].nameEs} para no regalar valor a Bola de Fuego y presiona línea contraria cuando bajen Sabueso atrás.`
+        : 'Al contar con defensa aérea limitada, debes castigar la línea opuesta en cuanto planten Sabueso de Lava en el fondo.',
+    },
+    {
+      archetypeEs: 'Beatdown Pesado (Gólem / Gigante Eléctrico)',
+      keyCardsEs: ['Gólem', 'Bruja Nocturna', 'Rayo'],
+      verdict: buildings.length > 0 && bigSpells.length > 0 ? 'Favorable' : 'Equilibrado',
+      tipEs: `Evita agrupar defensas cerca de tu torre para negar valor a Rayo; aplica presión opuesta antes del 2x Elixir para cortar su soporte.`,
+    },
+  ];
+
+  const upgradePriorities =
+    roadmap.length > 0
+      ? roadmap.slice(0, 4).map((item) => ({
+          cardNameEs: item.cardNameEs,
+          currentLevel: item.currentLevel,
+          maxLevel: item.maxLevel,
+          priority: item.priority,
+          roiScore: item.roiScore,
+          reasonEs: item.reasonEs,
+        }))
+      : cards.slice(0, 3).map((c, idx) => ({
+          cardNameEs: c.nameEs,
+          currentLevel: c.playerLevel ?? 14,
+          maxLevel: c.maxLevel,
+          priority: idx === 0 ? ('Alta' as const) : ('Media' as const),
+          roiScore: Math.max(55, 86 - idx * 12),
+          reasonEs: c.roles.includes('win_condition')
+            ? 'Prioridad natural por ser condición de victoria principal del mazo.'
+            : c.category === 'Hechizo'
+              ? 'Escalar este hechizo garantiza umbrales de daño decisivos en escalera.'
+              : 'Pieza defensiva clave para sostener intercambios positivos de elixir.',
+        }));
+
+  return {
+    source: 'determinista',
+    fallbackNotice,
+    generatedAt: new Date().toISOString(),
+    archetypeEs: guide.archetypeEs,
+    headlineVerdictEs: `${deckNameEs} opera como ${guide.archetypeEs} (${avgElixir} elixir${metaWinRate ? `, ${metaWinRate.toFixed(1)}% WR Meta` : ''}) con cobertura ${breakdown.coverageScore}/100 y sinergia ${breakdown.synergyScore}/100.`,
+    strengthsEs: strengthsEs.slice(0, 4),
+    weaknessesEs: weaknessesEs.slice(0, 4),
+    gameplan: {
+      apertura1x: guide.apertura1x,
+      defensaContraataque: guide.defensaContraataque,
+      dobleElixirMuerteSubita: `${guide.presion2x} En Muerte Súbita controla el reloj rotando tu ciclo de ${breakdown.fourCardCycleCost} elixir y asegurando daño garantizado sin descuidar la defensa de línea.`,
+    },
+    matchups,
+    upgradePriorities,
+    elixirDisciplineTipEs: `Tu ciclo rápido de 4 cartas cuesta ${breakdown.fourCardCycleCost} de elixir (media ${avgElixir}). Nunca caigas por debajo de 3 de elixir en 1x sin saber cuál es la condición de victoria rival.`,
+  };
+}
+
 async function createServer() {
   const app = express();
   app.disable('x-powered-by');
@@ -297,6 +540,7 @@ async function createServer() {
       ok: true,
       outboundIp: ip,
       apiKeyConfigured: apiKey.length > 10,
+      geminiConfigured: getGeminiApiKey().length > 10,
       baseUrl,
       checkedAt: new Date().toISOString(),
       ...(error ? { ipError: error } : {}),
@@ -413,7 +657,6 @@ async function createServer() {
       });
     }
 
-    // Consultar top 20 Path of Legend (con fallback a rankings de trofeos si la región no soporta PoL directo)
     let leaderboardRes = await clashFetch<{ items?: Array<{ tag: string; name: string }> }>(
       `/locations/${encodeURIComponent(rawLocation)}/pathoflegend/players?limit=20`,
       apiKey
@@ -440,7 +683,6 @@ async function createServer() {
       });
     }
 
-    // Obtener battlelogs en lotes controlados de 5 jugadores para evitar 429
     const allAppearances: Array<{ cardKeys: string[]; won: boolean }> = [];
     const seenBattleKeys = new Set<string>();
 
@@ -495,7 +737,6 @@ async function createServer() {
       const uniqueKeys = Array.from(new Set(sample.cardKeys)).sort();
       if (uniqueKeys.length !== 8) continue;
 
-      // Cartas individuales
       for (const key of uniqueKeys) {
         const cur = cardStatsMap.get(key) || { matches: 0, wins: 0 };
         cur.matches += 1;
@@ -503,7 +744,6 @@ async function createServer() {
         cardStatsMap.set(key, cur);
       }
 
-      // Pares de sinergia
       for (let i = 0; i < uniqueKeys.length; i++) {
         for (let j = i + 1; j < uniqueKeys.length; j++) {
           const pairKey = `${uniqueKeys[i]}|${uniqueKeys[j]}`;
@@ -514,7 +754,6 @@ async function createServer() {
         }
       }
 
-      // Mazo completo de 8 cartas
       const deckSig = uniqueKeys.join('|');
       const dCur = deckStatsMap.get(deckSig) || { keys: uniqueKeys, matches: 0, wins: 0 };
       dCur.matches += 1;
@@ -604,6 +843,205 @@ async function createServer() {
       synergies,
       decks,
     });
+  });
+
+  // 4. POST /api/clash/analyze-deck — Razonamiento Estratégico con Gemini (salida JSON estructurada + fallback determinista)
+  app.post('/api/clash/analyze-deck', async (req: Request, res: Response) => {
+    const body = req.body as {
+      deckNameEs?: unknown;
+      cards?: unknown;
+      metaWinRate?: unknown;
+      playerTrophies?: unknown;
+      hardCounters?: unknown;
+      matchedSynergies?: unknown;
+    };
+
+    if (!body || !Array.isArray(body.cards) || body.cards.length !== 8) {
+      return res.status(400).json({
+        status: 400,
+        code: 'SERVER_ERROR',
+        message: 'Se requieren exactamente 8 cartas para ejecutar el análisis táctico.',
+        hint: 'Selecciona un mazo completo de 8 cartas en el Constructor de Mazos Óptimos.',
+      });
+    }
+
+    const deckNameEs =
+      typeof body.deckNameEs === 'string' && body.deckNameEs.trim().length > 0
+        ? body.deckNameEs.trim().slice(0, 80)
+        : 'Mazo Competitivo';
+
+    const sanitizedCards: DeckRecommendationCard[] = body.cards.slice(0, 8).map((rawCard) => {
+      const c = rawCard as Partial<DeckRecommendationCard>;
+      const meta = getCardMeta(String(c.nameEs || c.key || 'Caballero'));
+      const playerLevel =
+        typeof c.playerLevel === 'number' && Number.isFinite(c.playerLevel)
+          ? Math.max(0, Math.min(15, Math.round(c.playerLevel)))
+          : null;
+      const maxLevel =
+        typeof c.maxLevel === 'number' && Number.isFinite(c.maxLevel)
+          ? Math.max(14, Math.min(15, Math.round(c.maxLevel)))
+          : 15;
+      const ownershipStatus =
+        c.ownershipStatus === 'verificado' ||
+        c.ownershipStatus === 'no_desbloqueada' ||
+        c.ownershipStatus === 'sin_coleccion'
+          ? c.ownershipStatus
+          : playerLevel !== null && playerLevel > 0
+            ? 'verificado'
+            : 'sin_coleccion';
+
+      return {
+        key: meta.key,
+        nameEs: meta.nameEs,
+        elixir: typeof c.elixir === 'number' && c.elixir > 0 ? c.elixir : meta.elixir,
+        rarity: meta.rarity,
+        category: meta.category,
+        playerLevel,
+        maxLevel,
+        levelGap: playerLevel !== null && ownershipStatus === 'verificado' ? Math.max(0, maxLevel - playerLevel) : null,
+        owned: ownershipStatus === 'verificado',
+        ownershipStatus,
+        evolutionLevel: typeof c.evolutionLevel === 'number' && c.evolutionLevel > 0 ? Math.min(3, Math.round(c.evolutionLevel)) : 0,
+        roles: meta.roles,
+      };
+    });
+
+    const uniqueKeys = new Set(sanitizedCards.map((c) => c.key));
+    if (uniqueKeys.size !== 8) {
+      return res.status(400).json({
+        status: 400,
+        code: 'SERVER_ERROR',
+        message: 'El mazo debe contener exactamente 8 cartas distintas.',
+        hint: 'Revisa que no existan cartas duplicadas antes de solicitar el análisis.',
+      });
+    }
+
+    const metaWinRate =
+      typeof body.metaWinRate === 'number' && Number.isFinite(body.metaWinRate) ? body.metaWinRate : undefined;
+    const playerTrophies =
+      typeof body.playerTrophies === 'number' && Number.isFinite(body.playerTrophies) ? body.playerTrophies : undefined;
+    const hardCountersList = Array.isArray(body.hardCounters)
+      ? body.hardCounters
+          .slice(0, 6)
+          .map((hc) => String((hc as { cardNameEs?: string }).cardNameEs || '').trim())
+          .filter(Boolean)
+      : [];
+
+    const geminiClient = getGeminiClient();
+    if (!geminiClient) {
+      const fallback = buildDeterministicDeckAnalysis({
+        deckNameEs,
+        cards: sanitizedCards,
+        metaWinRate,
+        fallbackNotice:
+          'Motor determinista activo: GEMINI_API_KEY no está configurada en el servidor. Configúrala en Settings > Secrets para activar el razonamiento profundo con Gemini.',
+      });
+      return res.json(fallback);
+    }
+
+    const breakdown = evaluateDeckComposition(sanitizedCards);
+    const roadmap = computeDeckUpgradeRoadmap(sanitizedCards);
+    const avgElixir = Number((sanitizedCards.reduce((s, c) => s + c.elixir, 0) / 8).toFixed(1));
+
+    const promptPayload = {
+      mazo: deckNameEs,
+      costeMedioElixir: avgElixir,
+      ciclo4Cartas: breakdown.fourCardCycleCost,
+      winrateMeta: metaWinRate ?? null,
+      copasJugador: playerTrophies ?? null,
+      sinergiasDetectadas: breakdown.matchedSynergies,
+      hardCountersDelJugador: hardCountersList,
+      cartas: sanitizedCards.map((c) => ({
+        nombre: c.nameEs,
+        elixir: c.elixir,
+        rareza: c.rarity,
+        categoria: c.category,
+        nivelJugador: c.playerLevel,
+        nivelMaximo: c.maxLevel,
+        estadoPropiedad: c.ownershipStatus,
+        evolucion: c.evolutionLevel > 0,
+      })),
+      roiCalculadoReferencia: roadmap.slice(0, 4).map((r) => ({
+        carta: r.cardNameEs,
+        nivelActual: r.currentLevel,
+        maximo: r.maxLevel,
+        roi: r.roiScore,
+        prioridad: r.priority,
+      })),
+    };
+
+    const userPrompt = `Analiza estratégicamente este mazo de Clash Royale para escalar en Camino de Trofeos y Camino de Leyendas.
+Datos del mazo y del jugador (JSON):
+${JSON.stringify(promptPayload, null, 2)}
+
+Entrega un análisis profundo en español que incluya:
+1. Veredicto ejecutivo directo.
+2. Fortalezas reales basadas en las 8 cartas y sus evoluciones/sinergias.
+3. Debilidades estructurales o riesgos por subnivel (si estadoPropiedad es "sin_coleccion", aclara que los niveles están pendientes de sincronizar).
+4. Plan de partida exacto en 3 fases: Apertura en 1x Elixir, Defensa y Contraataque, y 2x Elixir + Muerte Súbita.
+5. 4 Matchups clave (favorables y desfavorables) mencionando cartas exactas en español.
+6. Priorización inteligente de mejoras (qué carta subir primero con ROI 1-99 y razón competitiva).
+7. Consejo concreto de disciplina de elixir y rotación de 4 cartas.`;
+
+    const runGeminiCall = async () => {
+      const interaction = await geminiClient.interactions.create({
+        model: GEMINI_TACTICAL_MODEL,
+        input: userPrompt,
+        system_instruction: CLASH_COACH_SYSTEM_INSTRUCTION,
+        store: false,
+        generation_config: {
+          thinking_level: 'medium',
+        },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: DECK_ANALYSIS_JSON_SCHEMA,
+        },
+      });
+      const text = interaction.output_text?.trim();
+      if (!text) throw new Error('Respuesta vacía de Gemini.');
+      return JSON.parse(text) as Omit<AiDeckAnalysis, 'source' | 'model' | 'generatedAt'>;
+    };
+
+    try {
+      let parsed: Omit<AiDeckAnalysis, 'source' | 'model' | 'generatedAt'>;
+      try {
+        parsed = await runGeminiCall();
+      } catch {
+        // 1 reintento breve ante fallo transitorio
+        await new Promise((r) => setTimeout(r, 700));
+        parsed = await runGeminiCall();
+      }
+
+      if (!parsed.headlineVerdictEs || !parsed.gameplan || !Array.isArray(parsed.strengthsEs)) {
+        throw new Error('Estructura JSON incompleta devuelta por Gemini.');
+      }
+
+      const result: AiDeckAnalysis = {
+        source: 'gemini',
+        model: GEMINI_TACTICAL_MODEL,
+        generatedAt: new Date().toISOString(),
+        archetypeEs: parsed.archetypeEs || deckNameEs,
+        headlineVerdictEs: parsed.headlineVerdictEs,
+        strengthsEs: parsed.strengthsEs.slice(0, 5),
+        weaknessesEs: Array.isArray(parsed.weaknessesEs) ? parsed.weaknessesEs.slice(0, 5) : [],
+        gameplan: parsed.gameplan,
+        matchups: Array.isArray(parsed.matchups) ? parsed.matchups.slice(0, 5) : [],
+        upgradePriorities: Array.isArray(parsed.upgradePriorities) ? parsed.upgradePriorities.slice(0, 5) : [],
+        elixirDisciplineTipEs: parsed.elixirDisciplineTipEs || '',
+      };
+
+      return res.json(result);
+    } catch {
+      const fallback = buildDeterministicDeckAnalysis({
+        deckNameEs,
+        cards: sanitizedCards,
+        metaWinRate,
+        fallbackNotice:
+          'Se activó el respaldo táctico determinista porque la consulta a Gemini no pudo completarse en este momento.',
+      });
+      return res.json(fallback);
+    }
   });
 
   // Frontend Vite middleware (dev) o archivos estáticos compilados (prod)

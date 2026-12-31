@@ -55,10 +55,55 @@ function pick(row: Record<string, string>, keys: string[]): string {
   return '';
 }
 
-function parseNumber(raw: string, fallback = 0): number {
+/**
+ * Parseo numérico robusto con soporte para separadores de miles y decimales
+ * en formato inglés ("1,234.56", "12,500") y europeo ("1.234,56", "54,2").
+ */
+export function parseNumber(raw: string, fallback = 0): number {
   if (!raw) return fallback;
-  const cleaned = raw.replace(/%/g, '').replace(/,/g, '.').replace(/[^0-9.-]/g, '');
-  const n = Number(cleaned);
+  // Conservar solo dígitos, signos y separadores . ,
+  let s = raw.replace(/\s+/g, '').replace(/%/g, '').replace(/[^0-9.,-]/g, '');
+  if (!s || s === '-' || s === '.' || s === ',') return fallback;
+
+  const hasDot = s.includes('.');
+  const hasComma = s.includes(',');
+
+  if (hasDot && hasComma) {
+    // El último separador es el decimal; el otro es separador de miles
+    const lastDot = s.lastIndexOf('.');
+    const lastComma = s.lastIndexOf(',');
+    if (lastComma > lastDot) {
+      // Formato europeo: 1.234,56
+      s = s.replace(/\./g, '').replace(',', '.');
+    } else {
+      // Formato anglosajón: 1,234.56
+      s = s.replace(/,/g, '');
+    }
+  } else if (hasComma) {
+    const commaParts = s.split(',');
+    if (commaParts.length > 2) {
+      // Múltiples comas => separadores de miles (ej. 1,234,567)
+      s = s.replace(/,/g, '');
+    } else {
+      const [intPart, fracPart] = commaParts;
+      // Si hay exactamente 3 dígitos tras la coma y parte entera >= 1 dígito (ej. "1,250" o "12,000"), es millar
+      const absInt = intPart.replace(/^-/, '');
+      if (fracPart.length === 3 && absInt.length >= 1 && absInt !== '0') {
+        s = `${intPart}${fracPart}`;
+      } else {
+        // Decimal europeo (ej. "54,2" o "0,542")
+        s = `${intPart}.${fracPart}`;
+      }
+    }
+  } else if (hasDot) {
+    const dotParts = s.split('.');
+    if (dotParts.length > 2) {
+      // Múltiples puntos => separadores de miles europeos (ej. 1.234.567)
+      s = s.replace(/\./g, '');
+    }
+  }
+
+  const n = Number(s);
   return Number.isFinite(n) ? n : fallback;
 }
 
@@ -109,51 +154,73 @@ export function extractTagFromFilename(fileName: string): string | undefined {
   return undefined;
 }
 
+/**
+ * Autodetección precisa por nombre de archivo y encabezados, evitando falsos positivos
+ * entre `meta_cards_analysis.csv` (carta única) y `meta_top_decks.csv` (mazo de 8 cartas).
+ */
 function detectCsvKind(fileName: string, headers: string[]): CsvFileKind | null {
   const lower = fileName.toLowerCase();
   const hSet = new Set(headers.map(normKey));
 
-  if (lower.includes('merge_tactics') || hSet.has('rasgo_1') || hSet.has('trait_1') || hSet.has('rasgo1')) {
+  // 1. Coincidencias explícitas por nombre de archivo (máxima prioridad)
+  if (lower.includes('merge_tactics')) return 'merge_tactics_strategy_summary';
+  if (lower.includes('hard_counter')) return 'player_hard_counters';
+  if (lower.includes('deck_fit')) return 'player_meta_deck_fit';
+  if (lower.includes('battlelog')) return 'player_battlelog';
+  if (lower.includes('meta_cards')) return 'meta_cards_analysis';
+  if (lower.includes('meta_top_decks') || lower.includes('top_decks')) return 'meta_top_decks';
+
+  // 2. Coincidencias por firma de columnas
+  if (hSet.has('rasgo_1') || hSet.has('trait_1') || hSet.has('rasgo1') || (hSet.has('tier') && hSet.has('coste_elixir'))) {
     return 'merge_tactics_strategy_summary';
   }
-  if (lower.includes('hard_counter') || hSet.has('loss_rate') || hSet.has('tasa_derrota')) {
+  if (hSet.has('loss_rate') || hSet.has('tasa_derrota') || (hSet.has('opponent_card') && hSet.has('losses'))) {
     return 'player_hard_counters';
   }
   if (
-    lower.includes('deck_fit') ||
     hSet.has('brecha_promedio_nivel') ||
     hSet.has('avg_level_gap') ||
     hSet.has('cartas_maxeadas') ||
-    hSet.has('maxed_cards')
+    hSet.has('maxed_cards') ||
+    hSet.has('fit_score')
   ) {
     return 'player_meta_deck_fit';
   }
   if (
-    lower.includes('battlelog') ||
     hSet.has('opponent_deck') ||
     hSet.has('mazo_rival') ||
-    hSet.has('battle_time')
+    hSet.has('battle_time') ||
+    (hSet.has('player_crowns') && hSet.has('opponent_crowns'))
   ) {
     return 'player_battlelog';
   }
-  if (
-    lower.includes('meta_top_decks') ||
-    lower.includes('top_decks') ||
+
+  // Distinguir claramente mazo completo (múltiples cartas) vs análisis por carta individual
+  const hasDeckListCol =
     hSet.has('deck') ||
+    hSet.has('cards') ||
     hSet.has('cartas') ||
     hSet.has('mazo') ||
-    hSet.has('card_1')
-  ) {
-    return 'meta_top_decks';
-  }
-  if (
-    lower.includes('meta_cards') ||
+    hSet.has('deck_cards') ||
+    hSet.has('card_list') ||
+    (hSet.has('card_1') && hSet.has('card_2')) ||
+    (hSet.has('carta_1') && hSet.has('carta_2'));
+
+  const hasSingleCardCol =
+    hSet.has('card') || hSet.has('card_name') || hSet.has('carta') || hSet.has('nombre') || hSet.has('name');
+
+  const hasMetaMetrics =
     hSet.has('usage_rate') ||
     hSet.has('uso_pct') ||
     hSet.has('use_rate') ||
     hSet.has('win_rate') ||
-    hSet.has('winrate')
-  ) {
+    hSet.has('winrate') ||
+    hSet.has('winrate_pct');
+
+  if (hasDeckListCol) {
+    return 'meta_top_decks';
+  }
+  if (hasSingleCardCol && hasMetaMetrics) {
     return 'meta_cards_analysis';
   }
 
@@ -161,7 +228,10 @@ function detectCsvKind(fileName: string, headers: string[]): CsvFileKind | null 
 }
 
 function deriveSynergiesFromDecks(decks: MetaDeck[]): CardSynergyPair[] {
-  const pairMap = new Map<string, { aKey: string; aEs: string; bKey: string; bEs: string; weightedWr: number; usage: number; matches: number }>();
+  const pairMap = new Map<
+    string,
+    { aKey: string; aEs: string; bKey: string; bEs: string; weightedWr: number; usage: number; matches: number }
+  >();
 
   for (const deck of decks) {
     const cards = deck.cards;
@@ -241,7 +311,7 @@ export async function parseRoyaleCsvFile(file: File): Promise<ParsedCsvPayload> 
 
   if (kind === 'meta_cards_analysis') {
     const metaCards: MetaCardStat[] = rows
-      .map((row) => {
+      .map<MetaCardStat | null>((row) => {
         const rawCard = pick(row, ['card', 'card_name', 'carta', 'nombre', 'name']);
         if (!rawCard) return null;
         const meta = getCardMeta(rawCard);
@@ -280,27 +350,32 @@ export async function parseRoyaleCsvFile(file: File): Promise<ParsedCsvPayload> 
 
   if (kind === 'meta_top_decks') {
     const metaDecks: MetaDeck[] = rows
-      .map((row, idx) => {
+      .map<MetaDeck | null>((row, idx) => {
         const rawCards = extractCardsFromRow(
           row,
           ['cards', 'deck', 'cartas', 'mazo', 'deck_cards', 'card_list'],
           ['card', 'carta', 'c']
         );
-        if (rawCards.length < 4) return null;
-        const cardObjs = rawCards.slice(0, 8).map((c) => {
-          const meta = getCardMeta(c);
-          return {
-            key: meta.key,
-            nameEs: meta.nameEs,
-            elixir: meta.elixir,
-            rarity: meta.rarity,
-          };
-        });
+        // Validación estricta de 8 cartas únicas por mazo competitivo
+        const uniqueMetas = Array.from(
+          new Map(rawCards.map((c) => {
+            const m = getCardMeta(c);
+            return [m.key, m] as const;
+          })).values()
+        );
+        if (uniqueMetas.length !== 8) return null;
+
+        const cardObjs = uniqueMetas.map((meta) => ({
+          key: meta.key,
+          nameEs: meta.nameEs,
+          elixir: meta.elixir,
+          rarity: meta.rarity,
+        }));
         const avgElixirRaw = parseNumber(pick(row, ['avg_elixir', 'coste_medio_elixir', 'elixir_medio', 'elixir']), 0);
         const avgElixir =
           avgElixirRaw > 0
             ? Number(avgElixirRaw.toFixed(1))
-            : Number((cardObjs.reduce((s, c) => s + c.elixir, 0) / cardObjs.length).toFixed(1));
+            : Number((cardObjs.reduce((s, c) => s + c.elixir, 0) / 8).toFixed(1));
         const winRate = parsePercent(
           pick(row, ['win_rate', 'winrate', 'winrate_meta', 'winrate_pct', 'wr', 'tasa_victoria']),
           52
@@ -330,6 +405,10 @@ export async function parseRoyaleCsvFile(file: File): Promise<ParsedCsvPayload> 
       })
       .filter((d): d is MetaDeck => d !== null)
       .sort((a, b) => b.winRate - a.winRate);
+
+    if (metaDecks.length === 0) {
+      throw new Error(`"${file.name}" no contiene mazos válidos con exactamente 8 cartas únicas.`);
+    }
 
     return {
       kind,
@@ -397,7 +476,7 @@ export async function parseRoyaleCsvFile(file: File): Promise<ParsedCsvPayload> 
 
   if (kind === 'player_hard_counters') {
     const hardCounters: HardCounterEntry[] = rows
-      .map((row) => {
+      .map<HardCounterEntry | null>((row) => {
         const rawCard = pick(row, ['card', 'opponent_card', 'carta', 'carta_rival', 'card_name', 'name']);
         if (!rawCard) return null;
         const meta = getCardMeta(rawCard);
@@ -457,13 +536,20 @@ export async function parseRoyaleCsvFile(file: File): Promise<ParsedCsvPayload> 
           ['cards', 'deck', 'cartas', 'mazo', 'deck_cards'],
           ['card', 'carta', 'c']
         );
-        if (rawCards.length < 4) return null;
-        const metas = rawCards.slice(0, 8).map((c) => getCardMeta(c));
+        const metas = Array.from(
+          new Map(rawCards.map((c) => {
+            const m = getCardMeta(c);
+            return [m.key, m] as const;
+          })).values()
+        );
+        // Validación estricta de 8 cartas únicas
+        if (metas.length !== 8) return null;
+
         const avgElixirRaw = parseNumber(pick(row, ['coste_medio_elixir', 'avg_elixir', 'elixir_medio']), 0);
         const avgElixir =
           avgElixirRaw > 0
             ? Number(avgElixirRaw.toFixed(1))
-            : Number((metas.reduce((s, m) => s + m.elixir, 0) / metas.length).toFixed(1));
+            : Number((metas.reduce((s, m) => s + m.elixir, 0) / 8).toFixed(1));
         const avgLevelGap = Number(
           parseNumber(pick(row, ['brecha_promedio_nivel', 'avg_level_gap', 'level_gap', 'brecha_nivel']), 1.0).toFixed(2)
         );
@@ -496,6 +582,10 @@ export async function parseRoyaleCsvFile(file: File): Promise<ParsedCsvPayload> 
         };
       })
       .filter((row): row is CsvDeckFitRow => row !== null);
+
+    if (metaDeckFit.length === 0) {
+      throw new Error(`"${file.name}" no contiene mazos válidos con exactamente 8 cartas únicas.`);
+    }
 
     return {
       kind,
