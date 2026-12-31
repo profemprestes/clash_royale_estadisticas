@@ -1,0 +1,6 @@
+{
+  "name": "RoyaleStrat — Analizador Estratégico de Clash Royale",
+  "description": "Plataforma analítica competitiva en español para Clash Royale con soporte híbrido de API oficial e importación de archivos CSV, diagnóstico de cuentas, constructor de mazos óptimos, exploración del Meta y Merge Tactics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
